@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using Microsoft.EntityFrameworkCore.Query;
 
 namespace ef.postgress.extensions;
 
@@ -58,7 +59,7 @@ internal static class RowLockMarker
     internal static readonly MethodInfo Method =
         ((Func<IQueryable<int>, int, int, IQueryable<int>>)Apply<int>).Method.GetGenericMethodDefinition();
 
-    private static IQueryable<T> Apply<T>(IQueryable<T> query, int mode, int wait)
+    private static IQueryable<T> Apply<T>(IQueryable<T> query, [NotParameterized] int mode, [NotParameterized] int wait)
         => throw Untranslated();
 
     internal static MethodCallExpression Call(Expression source, Type element, RowLockMode mode, RowLockWait wait)
