@@ -118,6 +118,7 @@ public class RegistrationTests
     {
         var factory = Assert.IsType<PostgresQuerySqlGeneratorFactory>(db.GetService<IQuerySqlGeneratorFactory>());
         Assert.IsType<PostgresQuerySqlGenerator>(factory.Create());
+        Assert.IsType<CtePreprocessorFactory>(db.GetService<IQueryTranslationPreprocessorFactory>());
         Assert.IsType<CteTranslatingVisitorFactory>(db.GetService<IQueryableMethodTranslatingExpressionVisitorFactory>());
         Assert.IsType<CtePostprocessorFactory>(db.GetService<IQueryTranslationPostprocessorFactory>());
         Assert.DoesNotContain("WITH ", db.Messages.Where(m => m.Id > 0).ToQueryString());

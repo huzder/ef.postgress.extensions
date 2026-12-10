@@ -16,6 +16,7 @@ internal sealed class CteSqlHoister : ExpressionVisitor
         var consumer = (SelectExpression)scope.Visit(root)!;
         if (scope.ordered.Count == 0)
             return null;
+        new AliasCollector().Visit(consumer); // also reject physical-name collisions in the consumer
         return new WithBlockExpression(scope.ordered, new CteConsumerExpression(consumer));
     }
 

@@ -7,13 +7,64 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Query.Internal;
 
 namespace ef.postgress.extensions.Generation;
 
+// Assign a canonical name BEFORE EF navigation expansion clones and renames
+// lambda parameters. Names are deterministic within the query cache key.
+public sealed class CtePreprocessorFactory(
+    QueryTranslationPreprocessorDependencies dependencies,
+    RelationalQueryTranslationPreprocessorDependencies relationalDependencies)
+    : IQueryTranslationPreprocessorFactory
+{
+    public QueryTranslationPreprocessor Create(QueryCompilationContext context)
+        => new Preprocessor(dependencies, relationalDependencies, context);
+
+    private sealed class Preprocessor(
+        QueryTranslationPreprocessorDependencies dependencies,
+        RelationalQueryTranslationPreprocessorDependencies relationalDependencies,
+        QueryCompilationContext context)
+        : RelationalQueryTranslationPreprocessor(dependencies, relationalDependencies, context)
+    {
+        public override Expression Process(Expression query)
+            => base.Process(new NameDefinitions().Visit(query)!);
+    }
+
+    private sealed class NameDefinitions : ExpressionVisitor
+    {
+        private readonly Dictionary<Expression, string> definitions = new(ExpressionEqualityComparer.Instance);
+
+        protected override Expression VisitMethodCall(MethodCallExpression node)
+        {
+            if (!Extensions.IsCteMarker(node))
+                return base.VisitMethodCall(node);
+
+            var source = Visit(node.Arguments[0])!;
+            if (!definitions.TryGetValue(node, out var name))
+            {
+                name = $"__ef_cte_{definitions.Count}";
+                definitions.Add(node, name);
+            }
+            var method = CteMarker.Method.MakeGenericMethod(node.Method.GetGenericArguments());
+            return Expression.Call(method, source, Expression.Constant(name));
+        }
+    }
+}
+
+internal static class CteMarker
+{
+    internal static readonly System.Reflection.MethodInfo Method =
+        ((Func<IQueryable<int>, string, IQueryable<int>>)Named<int>).Method.GetGenericMethodDefinition();
+
+    // Navigation expansion preserves unknown generic query operators with
+    // one IQueryable input and non-lambda scalar arguments.
+    private static IQueryable<T> Named<T>(IQueryable<T> query, string name)
+        => throw new InvalidOperationException("An internal CTE marker must be translated by EF.");
+}
+
 // Keep the complete CTE body in a standard EF SelectExpression until the SQL
 // generator. Only the name is metadata; parameters and SQL nodes stay visitable.
 internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingExpressionVisitor
 {
     internal const string AnnotationName = "PostgresExtensions:Cte";
     private readonly RelationalQueryCompilationContext compilation;
-    private readonly Dictionary<Expression, string> scope;
 
     internal CteTranslatingVisitor(
         QueryableMethodTranslatingExpressionVisitorDependencies dependencies,
@@ -23,13 +74,11 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
         : base(dependencies, relationalDependencies, compilation, options)
     {
         this.compilation = compilation;
-        scope = new(ExpressionEqualityComparer.Instance);
     }
 
     private CteTranslatingVisitor(CteTranslatingVisitor parent) : base(parent)
     {
         compilation = parent.compilation;
-        scope = parent.scope;
     }
 
     protected override QueryableMethodTranslatingExpressionVisitor CreateSubqueryVisitor()
@@ -37,19 +86,16 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
-        if (!Extensions.IsCteMarker(node))
+        if (!node.Method.IsGenericMethod || node.Method.GetGenericMethodDefinition() != CteMarker.Method)
             return base.VisitMethodCall(node);
+
+        if (node.Arguments[1] is not ConstantExpression { Value: string name })
+            throw new InvalidOperationException("Expected a named CTE marker.");
 
         // Descend first: dependencies are assigned names before their consumers.
         if (Visit(node.Arguments[0]) is not ShapedQueryExpression shaped
             || shaped.QueryExpression is not SelectExpression select)
             throw new NotSupportedException("AsCte requires a translatable relational SELECT.");
-
-        if (!scope.TryGetValue(node, out var name))
-        {
-            name = $"__ef_cte_{scope.Count}";
-            scope.Add(node, name);
-        }
 
         // EF generates the projection bindings and unique aliases itself.
         select.PushdownIntoSubquery();

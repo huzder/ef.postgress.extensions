@@ -2,6 +2,7 @@ using ef.postgress.extensions.Generation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.Query.Internal;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure.Internal;
@@ -60,6 +61,8 @@ internal sealed class PostgresExtensionsOptionsExtension : IDbContextOptionsExte
 
     internal static void RegisterServices(IServiceCollection services)
     {
+        Replace<IQueryTranslationPreprocessorFactory, RelationalQueryTranslationPreprocessorFactory, CtePreprocessorFactory>(
+            services, ServiceLifetime.Scoped);
         Replace<IQuerySqlGeneratorFactory, NpgsqlQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>(
             services, ServiceLifetime.Singleton);
         Replace<IQueryableMethodTranslatingExpressionVisitorFactory, NpgsqlQueryableMethodTranslatingExpressionVisitorFactory, CteTranslatingVisitorFactory>(

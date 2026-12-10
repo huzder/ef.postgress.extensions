@@ -24,8 +24,8 @@ is needed. EF owns query compilation, parameter extraction, caching and
 materialization. The translating visitor pushes marked queries down to
 ordinary SelectExpressions, the postprocessor preserves their projections,
 and the SQL generator hoists them in post-order into a single WITH scope.
-Repeated structurally identical translated marker expressions reuse a
-definition. Only markers reachable from the executed expression participate.
+The preprocessor assigns deterministic names before navigation expansion;
+repeated structurally identical marker expressions reuse a definition. Only markers reachable from the executed expression participate.
 Independent but structurally identical definitions are also shared; volatile
 expressions requiring independent evaluation are not a supported contract.
 
@@ -113,7 +113,7 @@ services.AddDbContext<AppDbContext>(options =>
 
 Alternatively use `options.UseNpgsql(connectionString).UsePostgresExtensions()`.
 The same options API works with `AddDbContextPool`, `AddDbContextFactory` and
-`OnConfiguring`. The extension registers the SQL generator and scoped translation/postprocessing factories
+`OnConfiguring`. The extension registers the SQL generator and scoped preprocessor/translation/postprocessing factories
 in EF's internal service provider, not the application's DI container.
 It is idempotent and does not replace the Npgsql provider itself. With the packaged source generator, direct UseNpgsql calls in consumer source code automatically enable it (see below).
 
