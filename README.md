@@ -1,7 +1,7 @@
 # ef.postgress.extensions
 
-Expression-only PostgreSQL query composition. SQL translation and execution
-are not implemented yet.
+PostgreSQL query composition over expression trees. A draft LINQ-to-SQL bridge
+supports nonrecursive entity CTE blocks; execution/materialization is not implemented.
 
 ## Block grammar
 
@@ -60,13 +60,13 @@ the translator must implement SQL generation and old/new row image semantics.
 dotnet test ef.postgress.extensions.slnx
 ```
 
-.NET 11 SDK. Tests verify expression composition and facade boundaries.
+.NET 10 SDK or newer. Tests verify expression composition, facade boundaries and SQL generation.
 Enumeration and scalar execution are intentionally unsupported.
 
 ## SQL generator draft
 
 The Generation namespace contains a first, isolated SQL AST extension for
-Npgsql 11.0.0. The LINQ facade tree is not connected to it yet.
+Npgsql 10.0.4. The CTE facade can be translated via ToCteCommand(context).
 
 Register the generator with
 `ReplaceService<IQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>()`.
@@ -78,5 +78,33 @@ Custom nodes: WithBlockExpression, CteDefinitionExpression, CteConsumerExpressio
 CteReferenceExpression, ForUpdateExpression, UpdateReturningExpression.
 The draft supports unaliased statement bodies, nonrecursive WITH and basic
 FOR UPDATE; it does not validate all PostgreSQL semantics, integrate the
-optimizer/materializer, or translate INSERT RETURNING. No database is needed
+materializer, or translate INSERT RETURNING. No database is needed
 for the generator tests.
+
+## LINQ query syntax
+
+```csharp
+using ef.postgress.extensions;
+using ef.postgress.extensions.Generation;
+
+var query =
+    from messages in db.Messages.ToCte()
+    from pending in messages.Where(m => m.State == 0).AsCte()
+    select pending.Select(m => m.Id);
+
+var command = query.ToCteCommand(db);
+// command.CommandText: one WITH statement
+// command.ParameterValues: EF-extracted values for the relational command
+```
+
+Register the generator as shown above. Both continuation syntax and query
+syntax use the same translator. The outer query syntax builds CTE definitions,
+while the final select produces an ordinary relational query.
+
+The current bridge supports mapped single-table entity definitions and a
+normal EF SELECT consumer. It runs the provider preprocessor, translator,
+postprocessor and parameter processor per SELECT, then replaces temporary
+CTE query roots with CteReferenceExpression. Arbitrary projected CTE row
+shapes, model global filters on CTE entities, inheritance, owned navigations,
+user FromSql and source modification markers are not supported yet. The
+consumer is translated to SQL only, without EF shaper execution.

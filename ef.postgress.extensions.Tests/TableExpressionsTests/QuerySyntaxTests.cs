@@ -22,19 +22,19 @@ public class QuerySyntaxTests
                     select item);
 
         var first = query.Setup;
-        var filtered = Call(first.Body, nameof(Extensions.AsCte));
-        var where = Call(filtered.Arguments[0], nameof(Queryable.Where));
+        var filteredCall = Call(first.Body, nameof(Extensions.AsCte));
+        var where = Call(filteredCall.Arguments[0], nameof(Queryable.Where));
         Assert.Same(first.Parameters[0], where.Arguments[0]);
 
-        var second = Unquote(filtered.Arguments[1]);
-        var independent = Call(second.Body, nameof(Extensions.AsCte));
-        var third = Unquote(independent.Arguments[1]);
-        var combined = Call(third.Body, nameof(Extensions.AsCte));
-        var combinedJoin = Call(combined.Arguments[0], nameof(Queryable.Join));
+        var second = Unquote(filteredCall.Arguments[1]);
+        var independentCall = Call(second.Body, nameof(Extensions.AsCte));
+        var third = Unquote(independentCall.Arguments[1]);
+        var combinedCall = Call(third.Body, nameof(Extensions.AsCte));
+        var combinedJoin = Call(combinedCall.Arguments[0], nameof(Queryable.Join));
         Assert.Same(second.Parameters[0], combinedJoin.Arguments[0]);
         Assert.Same(third.Parameters[0], combinedJoin.Arguments[1]);
 
-        var fourth = Unquote(combined.Arguments[1]);
+        var fourth = Unquote(combinedCall.Arguments[1]);
         var consumer = Call(fourth.Body, nameof(Extensions.Consume));
         var finalJoin = Call(consumer.Arguments[0], nameof(Queryable.Join));
         Assert.Same(fourth.Parameters[0], finalJoin.Arguments[0]);

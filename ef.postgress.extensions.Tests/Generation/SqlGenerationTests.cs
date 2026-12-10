@@ -102,6 +102,57 @@ public class SqlGenerationTests
             [new("cte", source), new("cte", source)], consumer));
     }
 
+
+    [Fact]
+    public void Linq_Cte_Syntax_Produces_A_Single_Parameterized_Command()
+    {
+        using var db = CreateContext();
+        var min = 3;
+        var max = 20;
+        var query =
+            from initial in db.Messages.Where(m => m.Id > min).ToCte()
+            from pending in initial.Where(m => m.Id < max).AsCte()
+            select (from m in pending
+                    join original in initial on m.Id equals original.Id
+                    select m.Id);
+
+        var result = query.ToCteCommand(db);
+        var sql = result.CommandText;
+        Assert.StartsWith("WITH ", sql);
+        Assert.Contains("__ef_cte_0 AS (", sql);
+        Assert.Contains("__ef_cte_1 AS (", sql);
+        Assert.Contains("FROM __ef_cte_0 AS", sql);
+        Assert.Contains("FROM __ef_cte_1 AS", sql);
+        Assert.Contains("JOIN __ef_cte_0 AS", sql);
+        Assert.Contains("WHERE", sql);
+        Assert.Equal(2, result.Command.Parameters.Count);
+        Assert.Contains(3, result.ParameterValues.Values);
+        Assert.Contains(20, result.ParameterValues.Values);
+        Assert.All(result.Command.Parameters,
+            p => Assert.True(result.ParameterValues.ContainsKey(p.InvariantName)));
+    }
+
+    [Fact]
+    public void Continuation_Syntax_Uses_The_Same_Translator()
+    {
+        using var db = CreateContext();
+        var query = db.Messages.ToCte(messages =>
+            messages.Where(m => m.Id > 0).AsCte(filtered =>
+                filtered.Select(m => m.Id).Consume()));
+        var sql = query.ToCteCommand(db).CommandText;
+        Assert.StartsWith("WITH ", sql);
+        Assert.Contains("FROM __ef_cte_0 AS", sql);
+        Assert.Contains("FROM __ef_cte_1 AS", sql);
+    }
+
+    [Fact]
+    public void Projected_Cte_Definitions_Are_Explicitly_Unsupported()
+    {
+        using var db = CreateContext();
+        var query = db.Messages.Select(m => m.Id).ToCte(ids => ids.Consume());
+        Assert.Throws<NotSupportedException>(() => query.ToCteCommand(db));
+    }
+
     private static SelectExpression Select(
         IReadOnlyList<TableExpressionBase> tables, IReadOnlyList<ProjectionExpression> projections)
         => new(alias: null, tables: tables, predicate: null, groupBy: [], having: null,
