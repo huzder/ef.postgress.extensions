@@ -16,9 +16,13 @@ internal abstract class DmlLowering
 
     internal static bool TryGetBuilder(MethodCallExpression call, out DmlLowering builder)
     {
+        // EF may normalize a constant to its runtime type and insert an
+        // upcast to the marker's declared parameter type.
+        var argument = call.Arguments.Count > 0 ? call.Arguments[^1] : null;
+        while (argument is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conversion)
+            argument = conversion.Operand;
         if (call.Method.DeclaringType == typeof(DmlMarkers)
-            && call.Arguments.Count > 0
-            && call.Arguments[^1] is ConstantExpression { Value: DmlLowering typed })
+            && argument is ConstantExpression { Value: DmlLowering typed })
         {
             builder = typed;
             return true;
