@@ -53,8 +53,8 @@ internal static class DmlLowering
         Expression targetRow = row;
         if (joined)
         {
-            var selector = Unquote(call.Arguments[1]);
-            targetRow = ReplacingExpressionVisitor.Replace(selector.Parameters[0], row, selector.Body);
+            var targetSelector = Unquote(call.Arguments[1]);
+            targetRow = ReplacingExpressionVisitor.Replace(targetSelector.Parameters[0], row, targetSelector.Body);
             if (targetRow is not (MemberExpression or ParameterExpression))
                 throw new NotSupportedException("Select an existing target entity from the joined source.");
         }
