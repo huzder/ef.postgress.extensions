@@ -155,7 +155,11 @@ dotnet pack ef.postgress.extensions/ef.postgress.extensions.csproj -p:EfCoreMajo
 CI builds, runs the real PostgreSQL E2E suite, and packs each adapter separately.
 The NuGet ID is `EF.PostgresExtensions`; choose the matching package major
 explicitly and treat restore warnings about incompatible dependencies as errors.
-CI publishes release packages to NuGet.org after the GitHub Release succeeds. Internal EF/Npgsql
+CI publishes release packages to NuGet.org only after creating a new GitHub Release.
+Unchanged builds skip both release creation and automatic NuGet publication.
+To retry an existing release, use Actions → build → Run workflow on `main`
+with its `release_tag`. The `production` environment requires the `NUGET_USER`
+secret and a matching NuGet.org Trusted Publishing policy. Internal EF/Npgsql
 APIs can change even in patches; the ranges are compatibility bounds, not
 a claim that every future patch has been tested.
 

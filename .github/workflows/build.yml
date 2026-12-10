@@ -153,6 +153,7 @@ jobs:
     needs: [test, documentation]
     outputs:
       tag: ${{ steps.release.outputs.tag }}
+      created: ${{ steps.release.outputs.created }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -182,7 +183,7 @@ jobs:
     needs: release
     if: >-
       always() && !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push' && needs.release.result == 'success' && needs.release.outputs.tag != '') ||
+      ((github.event_name == 'push' && needs.release.result == 'success' && needs.release.outputs.created == 'true' && needs.release.outputs.tag != '') ||
        github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     environment: production

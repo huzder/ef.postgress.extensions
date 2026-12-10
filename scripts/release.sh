@@ -5,6 +5,9 @@ cd "$(git rev-parse --show-toplevel)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
+# An unchanged or superseded build must not trigger automatic NuGet publication.
+echo "created=false" >> "$GITHUB_OUTPUT"
+
 git fetch --tags --force origin
 # Older queued workflows must never publish over a newer main commit.
 if [[ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]]; then
@@ -26,7 +29,6 @@ if [[ -n "$latest" ]]; then
     if cmp -s "$work/fingerprint.json" "$work/previous/fingerprint.json"; then
         echo "No changes in compiled package payload or build assets; skipping release."
         echo "No package changes; no release." >> "$GITHUB_STEP_SUMMARY"
-        echo "tag=$latest" >> "$GITHUB_OUTPUT"
         exit 0
     fi
 fi
@@ -66,4 +68,5 @@ gh release create "$tag" "$work"/packages/*.nupkg "$work"/packages/*.snupkg "$wo
     --target "$GITHUB_SHA" --title "$tag" --prerelease \
     --notes "EF Core 9, 10 and 11 packages. Built from $GITHUB_SHA; PostgreSQL, trim and NativeAOT checks passed."
 echo "tag=$tag" >> "$GITHUB_OUTPUT"
+echo "created=true" >> "$GITHUB_OUTPUT"
 echo "Published $tag (EF packages 9/10/11.0.0-preview.$next)." >> "$GITHUB_STEP_SUMMARY"
