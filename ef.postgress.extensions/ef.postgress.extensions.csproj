@@ -2,7 +2,8 @@
 
   <PropertyGroup>
     <PackageId>EF.PostgresExtensions</PackageId>
-    <Version>$(EfCoreMajor).0.0-preview.3</Version>
+    <PackagePreview Condition="'$(PackagePreview)' == ''">3</PackagePreview>
+    <Version>$(EfCoreMajor).0.0-preview.$(PackagePreview)</Version>
     <Description>Composable PostgreSQL CTE extensions for EF Core $(EfCoreMajor).</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <ImplicitUsings>enable</ImplicitUsings>

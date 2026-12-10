@@ -267,3 +267,23 @@ embedded source and Source Link metadata, and original source files in
 A separate `.snupkg` is built for symbol-server distribution. Both are CI
 artifacts. Native executable symbols are controlled by the consuming
 application's publish settings.
+
+## Deterministic releases
+
+After all EF 9/10/11 checks succeed on a push to main, CI builds the runtime
+and generator again with fixed assembly versions, normalized paths, no PDB
+and no commit-specific metadata. It compares SHA-256 fingerprints and
+effective dependencies/build assets with the preceding release's
+`fingerprint.json`. ZIP timestamps, README-only changes, test changes, PDB
+changes and the release version itself are not release triggers.
+Changes in the compiler or resolved package dependencies may change the fingerprint.
+The normal packages retain full debugging assets and source files.
+
+If the fingerprint changed (or this is the first release), the release job
+increments the shared preview counter, builds the packages with that version,
+and publishes a GitHub prerelease with all three .nupkg, all three .snupkg
+and the comparison manifest. Tags use `v0.0.0-preview.N`; package versions
+use `9.0.0-preview.N`, `10.0.0-preview.N`, and `11.0.0-preview.N`.
+The first release starts at N=3. There is no NuGet.org publication.
+If all fingerprints match, no new tag or release is created.
+Only main pushes can publish; PR jobs use read-only permissions.

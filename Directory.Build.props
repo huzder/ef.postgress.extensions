@@ -1,6 +1,8 @@
 <Project>
   <!-- Select EF by major, not by the consumer's target framework. -->
   <PropertyGroup>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(GITHUB_ACTIONS)' == 'true'">true</ContinuousIntegrationBuild>
     <EfCoreMajor Condition="'$(EfCoreMajor)' == ''">10</EfCoreMajor>
     <TargetFramework Condition="'$(EfCoreMajor)' == '9'">net8.0</TargetFramework>
     <TargetFramework Condition="'$(EfCoreMajor)' == '10'">net10.0</TargetFramework>
