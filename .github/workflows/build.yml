@@ -3,6 +3,12 @@ on:
   push:
     branches: ['**']
   pull_request:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing GitHub release to publish/retry on NuGet.org'
+        required: true
+        type: string
 permissions:
   contents: read
 concurrency:
@@ -10,6 +16,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   test:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -103,6 +110,8 @@ jobs:
 
   release:
     needs: test
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -118,6 +127,93 @@ jobs:
             10.0.x
             11.0.x
       - name: Compare deterministic builds and release changed packages
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/release.sh
+
+  publish-nuget:
+    needs: release
+    if: >-
+      always() && !cancelled() && github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'push' && needs.release.result == 'success' && needs.release.outputs.tag != '') ||
+       github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      RELEASE_TAG: ${{ inputs.release_tag || needs.release.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+      NUGET_SOURCE: https://api.nuget.org/v3/index.json
+    steps:
+      - name: Check release and download immutable package assets
+        id: assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v0\.0\.0-preview\.([0-9]+)$ ]]
+          preview="${BASH_REMATCH[1]}"
+          release="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets)"
+          jq -e '.isDraft == false' <<< "$release" >/dev/null
+          if jq -e 'any(.assets[]; .name == "nuget-published.json")' <<< "$release" >/dev/null; then
+            echo "NuGet push already completed for $RELEASE_TAG." >> "$GITHUB_STEP_SUMMARY"
+            echo "required=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          packages="$RUNNER_TEMP/nuget-release"
+          mkdir -p "$packages"
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir "$packages" \
+            --pattern 'EF.PostgresExtensions.*.nupkg' --pattern 'EF.PostgresExtensions.*.snupkg' \
+            --pattern fingerprint.json
+          for ef in 9 10 11; do
+            test -s "$packages/EF.PostgresExtensions.$ef.0.0-preview.$preview.nupkg"
+            test -s "$packages/EF.PostgresExtensions.$ef.0.0-preview.$preview.snupkg"
+          done
+          test -s "$packages/fingerprint.json"
+          echo "required=true" >> "$GITHUB_OUTPUT"
+          echo "directory=$packages" >> "$GITHUB_OUTPUT"
+          echo "preview=$preview" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-dotnet@v4
+        if: steps.assets.outputs.required == 'true'
+        with:
+          dotnet-version: '11.0.x'
+      - name: NuGet.org Trusted Publishing login
+        if: steps.assets.outputs.required == 'true'
+        uses: NuGet/login@v1
+        id: nuget-login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      - name: Publish packages and Portable PDB symbol packages
+        if: steps.assets.outputs.required == 'true'
+        shell: bash
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+          PACKAGE_DIRECTORY: ${{ steps.assets.outputs.directory }}
+          PACKAGE_PREVIEW: ${{ steps.assets.outputs.preview }}
+        run: |
+          set -euo pipefail
+          : "${NUGET_API_KEY:?NuGet.org authentication is required}"
+          for ef in 9 10 11; do
+            base="$PACKAGE_DIRECTORY/EF.PostgresExtensions.$ef.0.0-preview.$PACKAGE_PREVIEW"
+            # Explicit symbol push makes retries work when the primary package
+            # was already uploaded but its symbol upload was interrupted.
+            dotnet nuget push "$base.nupkg" --source "$NUGET_SOURCE" \
+              --api-key "$NUGET_API_KEY" --skip-duplicate --no-symbols
+            dotnet nuget push "$base.snupkg" --source "$NUGET_SOURCE" \
+              --api-key "$NUGET_API_KEY" --skip-duplicate
+          done
+      - name: Record successful NuGet upload on GitHub Release
+        if: steps.assets.outputs.required == 'true'
+        shell: bash
+        env:
+          PACKAGE_DIRECTORY: ${{ steps.assets.outputs.directory }}
+          PACKAGE_PREVIEW: ${{ steps.assets.outputs.preview }}
+        run: |
+          set -euo pipefail
+          jq -n --arg tag "$RELEASE_TAG" --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg preview "$PACKAGE_PREVIEW" \
+            '{tag:$tag,run:$run,packageId:"EF.PostgresExtensions",versions:([9,10,11]|map("\(.).0.0-preview.\($preview)")),status:"uploaded"}' \
+            > "$PACKAGE_DIRECTORY/nuget-published.json"
+          gh release upload "$RELEASE_TAG" "$PACKAGE_DIRECTORY/nuget-published.json" --repo "$GITHUB_REPOSITORY"
+          echo "NuGet.org accepted packages and symbols for $RELEASE_TAG; indexing may still be pending." >> "$GITHUB_STEP_SUMMARY"

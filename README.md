@@ -153,7 +153,7 @@ dotnet pack ef.postgress.extensions/ef.postgress.extensions.csproj -p:EfCoreMajo
 CI builds, runs the real PostgreSQL E2E suite, and packs each adapter separately.
 The NuGet ID is `EF.PostgresExtensions`; choose the matching package major
 explicitly and treat restore warnings about incompatible dependencies as errors.
-Packages are CI artifacts, not published to NuGet.org. Internal EF/Npgsql
+CI publishes release packages to NuGet.org after the GitHub Release succeeds. Internal EF/Npgsql
 APIs can change even in patches; the ranges are compatibility bounds, not
 a claim that every future patch has been tested.
 
@@ -284,6 +284,39 @@ increments the shared preview counter, builds the packages with that version,
 and publishes a GitHub prerelease with all three .nupkg, all three .snupkg
 and the comparison manifest. Tags use `v0.0.0-preview.N`; package versions
 use `9.0.0-preview.N`, `10.0.0-preview.N`, and `11.0.0-preview.N`.
-The first release starts at N=3. There is no NuGet.org publication.
+The first release starts at N=3. NuGet.org publication follows the GitHub Release.
 If all fingerprints match, no new tag or release is created.
-Only main pushes can publish; PR jobs use read-only permissions.
+Only main pushes can create releases; PR jobs use read-only permissions. A manual main-branch dispatch can retry NuGet publication of an existing release.
+
+## NuGet.org publication
+
+The `publish-nuget` job runs after successful GitHub Release creation. It
+downloads the exact three runtime packages and three symbol packages from
+the release; it never rebuilds them. A successful upload adds
+`nuget-published.json` to the release. Unchanged builds skip already uploaded
+releases, but retry publication if the marker is missing. Upload and symbol
+indexing on NuGet.org are asynchronous.
+
+### One-time Trusted Publishing configuration
+
+1. In your NuGet.org account, open Trusted Publishing and add a GitHub policy.
+   - Repository owner: `huzder`
+   - Repository: `ef.postgress.extensions`
+   - Workflow file: `build.yml`
+   - Environment: leave empty (this workflow does not use one).
+   - Package pattern: `EF.PostgresExtensions`
+   - Scopes: allow creating the package and publishing new versions.
+2. Add a GitHub Actions repository secret named `NUGET_USER` containing your
+   NuGet.org profile username (not your email address).
+3. Make sure the NuGet account owns the package ID, or that it is available
+   for initial publication.
+
+No persistent NuGet API key is required. The job uses `NuGet/login@v1` to
+exchange its GitHub OIDC token for a short-lived API key.
+
+To retry an existing release, use **Actions → build → Run workflow** on
+`main` and enter the release tag, e.g. `v0.0.0-preview.3`. The manual run
+skips compilation and release creation; duplicates are skipped, and missing
+symbol uploads are retried separately. If a package version already belongs
+to another publisher or contains different bytes, investigate the conflict
+before retrying. Do not reuse a published version for changed content.

@@ -26,6 +26,7 @@ if [[ -n "$latest" ]]; then
     if cmp -s "$work/fingerprint.json" "$work/previous/fingerprint.json"; then
         echo "No changes in compiled package payload or build assets; skipping release."
         echo "No package changes; no release." >> "$GITHUB_STEP_SUMMARY"
+        echo "tag=$latest" >> "$GITHUB_OUTPUT"
         exit 0
     fi
 fi
@@ -58,4 +59,5 @@ fi
 gh release create "$tag" "$work"/packages/*.nupkg "$work"/packages/*.snupkg "$work/fingerprint.json" \
     --target "$GITHUB_SHA" --title "$tag" --prerelease \
     --notes "EF Core 9, 10 and 11 packages. Built from $GITHUB_SHA; PostgreSQL, trim and NativeAOT checks passed."
+echo "tag=$tag" >> "$GITHUB_OUTPUT"
 echo "Published $tag (EF packages 9/10/11.0.0-preview.$next)." >> "$GITHUB_STEP_SUMMARY"
