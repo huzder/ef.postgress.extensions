@@ -30,10 +30,10 @@
           Pack="true" PackagePath="analyzers/dotnet/cs/" Visible="false" />
     <None Include="../ef.postgress.extensions.Generator/bin/ef$(EfCoreMajor)/$(Configuration)/netstandard2.0/ef.postgress.extensions.Generator.pdb"
           Pack="true" PackagePath="analyzers/dotnet/cs/" Visible="false" />
-    <None Include="**/*.cs" Exclude="obj/**;bin/**" Pack="true" PackagePath="src/runtime/%(RecursiveDir)" />
+    <None Include="**/*.cs" Exclude="obj/**;bin/**" Pack="true" PackagePath="src/runtime/" />
     <None Include="../ef.postgress.extensions.Generator/**/*.cs"
           Exclude="../ef.postgress.extensions.Generator/obj/**;../ef.postgress.extensions.Generator/bin/**"
-          Pack="true" PackagePath="src/generator/%(RecursiveDir)" />
+          Pack="true" PackagePath="src/generator/" />
     <None Update="buildTransitive/EF.PostgresExtensions.targets"
           Pack="true" PackagePath="buildTransitive/EF.PostgresExtensions.targets" />
   </ItemGroup>
