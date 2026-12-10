@@ -36,12 +36,15 @@ public sealed class RowLockExecutionTests
                 }
                 await using (var second = await other.Database.BeginTransactionAsync())
                 {
-                    var error = await Assert.ThrowsAsync<PostgresException>(async () =>
+                    var error = await Record.ExceptionAsync(async () =>
                     {
                         await other.Messages.Where(m => m.Id == 1)
                             .AsForShare(RowLockWait.NoWait).ToListAsync();
                     });
-                    Assert.Equal(PostgresErrorCodes.LockNotAvailable, error.SqlState);
+                    // Npgsql EF9/10 wraps transient SQLSTATE 55P03 in InvalidOperationException;
+                    // EF11 can expose PostgresException directly.
+                    var postgres = Assert.IsType<PostgresException>(error?.GetBaseException());
+                    Assert.Equal(PostgresErrorCodes.LockNotAvailable, postgres.SqlState);
                     await second.RollbackAsync();
                 }
                 await first.CommitAsync();
