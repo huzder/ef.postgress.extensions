@@ -141,6 +141,8 @@ jobs:
         with:
           pattern: cte-captures-ef*
           path: captures
+      - name: Test documentation capture contract
+        run: python3 -m unittest discover -s scripts -p 'test_render_cte_examples.py'
       - name: Render CTE examples from successful tests and server logs
         run: python3 scripts/render_cte_examples.py --captures captures --commit "$GITHUB_SHA" --output docs/cte-examples.html
       - uses: actions/upload-artifact@v4

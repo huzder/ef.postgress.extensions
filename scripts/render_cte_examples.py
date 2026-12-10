@@ -42,6 +42,34 @@ BASE = "https://github.com/huzder/ef.postgress.extensions"
 def esc(value):
     return html.escape(str(value), quote=True)
 
+def expected_executions(source, case_ids):
+    """Use the E2E test's CaptureAsync contract, not a second count table."""
+    counts = {}
+    for key, count in re.findall(
+        r'\bawait\s+CaptureAsync\(\s*db\s*,\s*"([\w-]+)"\s*,\s*(\d+)\s*\)\s*;', source
+    ):
+        if key in counts or int(count) < 1:
+            raise ValueError(f"Invalid or duplicate CaptureAsync contract: {key}")
+        counts[key] = int(count)
+    if set(counts) != set(case_ids):
+        raise ValueError(
+            f"CaptureAsync contract mismatch: missing {sorted(set(case_ids) - set(counts))}, "
+            f"unexpected {sorted(set(counts) - set(case_ids))}"
+        )
+    return counts
+
+
+def validate_capture(capture, major, key, expected):
+    if capture["Id"] != key:
+        raise ValueError(f"Invalid capture ID: {major}/{key}: {capture['Id']}")
+    actual = len(capture["Executions"])
+    if actual != expected:
+        raise ValueError(f"Invalid capture: {major}/{key}: expected {expected}, got {actual}")
+    for entry in capture["Executions"]:
+        if not re.match(r"WITH\b", entry["Sql"], re.I) or entry["Sql"] not in entry["Message"]:
+            raise ValueError(f"Missing real WITH execution: {major}/{key}")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--captures", type=pathlib.Path, required=True)
@@ -59,6 +87,7 @@ def main():
         snippets[key] = (textwrap.dedent(body).strip(), source[:match.start(2)].count("\n") + 1)
     if set(snippets) != set(CASES):
         raise ValueError(f"Unexpected snippets: {sorted(snippets)}")
+    counts = expected_executions(source, snippets)
 
     parts = ["""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -82,13 +111,10 @@ pre{margin:0 0 10px;background:var(--code);padding:14px;border-radius:6px;overfl
         parts.append(f'<section id="{key}"><h2>{esc(title)}</h2><p>{esc(description)} · <a href="{BASE}/blob/{args.commit}/{SOURCE}#L{line}">Test source</a></p><div class="pair"><div><h3>C# / LINQ</h3><pre><code>{esc(code)}</code></pre></div><div><h3>PostgreSQL server log</h3>')
         for major in MAJORS:
             capture = json.loads((args.captures / f"cte-captures-ef{major}" / f"{key}.json").read_text())
-            if capture["Id"] != key or len(capture["Executions"]) != (3 if key == "parameters" else 1):
-                raise ValueError(f"Invalid capture: {major}/{key}")
+            validate_capture(capture, major, key, counts[key])
             opened = " open" if major == 10 else ""
             parts.append(f'<details{opened}><summary>EF Core {major} · PostgreSQL {esc(capture["PostgreSql"])}</summary>')
             for index, entry in enumerate(capture["Executions"], 1):
-                if not re.match(r"WITH\b", entry["Sql"], re.I) or entry["Sql"] not in entry["Message"]:
-                    raise ValueError(f"Missing real WITH execution: {major}/{key}")
                 parts.append(f'<div class="run">Execution {index}</div><pre><code>{esc(entry["Sql"])}</code></pre>')
                 # Show the original log message and bind parameter detail without
                 # leaking connection strings or unrelated server log records.
@@ -96,7 +122,7 @@ pre{margin:0 0 10px;background:var(--code);padding:14px;border-radius:6px;overfl
                 parts.append(f'<details><summary>Original server log</summary><pre><code>{esc(log)}</code></pre></details>')
             parts.append('</details>')
         parts.append('</div></div></section>')
-    parts.append('<aside><h2>Scope</h2><p>Nonrecursive CTE definitions, SELECT consumers and INSERT/UPDATE/DELETE RETURNING with joins are covered. OLD/NEW requires PostgreSQL 18. Recursive and correlated CTEs, locking and grouped or paginated mutation sources are not yet supported.</p><p>Scenario inspiration: <a href="https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql">Microsoft Learn: common table expressions</a>. PostgreSQL logs are captured from the disposable E2E database, with synthetic data only.</p></aside></main></body></html>')
+    parts.append('<aside><h2>Scope</h2><p>Nonrecursive CTE definitions, SELECT consumers and INSERT/UPDATE/DELETE RETURNING with joins are covered. OLD/NEW requires PostgreSQL 18. Source-local row locks support all four strengths, NOWAIT and SKIP LOCKED. Recursive and correlated CTEs, explicit lock OF aliases and grouped or paginated mutation sources are not yet supported.</p><p>Scenario inspiration: <a href="https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql">Microsoft Learn: common table expressions</a>. PostgreSQL logs are captured from the disposable E2E database, with synthetic data only.</p></aside></main></body></html>')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(parts), encoding="utf-8")
 
