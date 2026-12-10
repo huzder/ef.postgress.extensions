@@ -135,6 +135,8 @@ internal sealed class CteCommandTranslator(DbContext context)
             => references.TryGetValue(node, out var replacement) ? replacement : node;
     }
 
+    // Preserve the EF parameter metadata, including its experimental nullability flag.
+#pragma warning disable EF9100
     private sealed class ParameterRenaming(Dictionary<string, string> names) : ExpressionVisitor
     {
         protected override Expression VisitExtension(Expression node)
@@ -143,6 +145,8 @@ internal sealed class CteCommandTranslator(DbContext context)
                     parameter.IsNonNullableReferenceType)
                 : base.VisitExtension(node);
     }
+
+#pragma warning restore EF9100
 
     private sealed class ReferenceTableRewriter(Dictionary<string, string> names) : ExpressionVisitor
     {
