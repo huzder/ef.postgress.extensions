@@ -10,7 +10,7 @@ public sealed class UpdateSetters<T>
     public UpdateSetters<T> Set<TProperty>(
         Expression<Func<T, TProperty>> property,
         Expression<Func<T, TProperty>> value)
-        => throw QueryableBuilderExecution.NotSupported();
+        => throw new InvalidOperationException("SET is an expression-tree marker and must be translated by EF.");
 }
 
 // The translator must supply both row images; this type is only their shape.
@@ -24,5 +24,5 @@ public sealed class UpdateSetters<TSource, TEntity>
     public UpdateSetters<TSource, TEntity> Set<TProperty>(
         Expression<Func<TEntity, TProperty>> property,
         Expression<Func<TSource, TProperty>> value)
-        => throw QueryableBuilderExecution.NotSupported();
+        => throw new InvalidOperationException("SET is an expression-tree marker and must be translated by EF.");
 }
