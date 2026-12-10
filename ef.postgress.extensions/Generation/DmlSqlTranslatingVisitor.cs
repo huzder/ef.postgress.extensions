@@ -38,7 +38,7 @@ public sealed class DmlSqlTranslatingVisitorFactory(RelationalSqlTranslatingExpr
             // The untyped marker's boxing is expression metadata only.
             // Default columns need a typed placeholder, not a constructed CLR default.
             var value = (DmlValueRole)role == DmlValueRole.InsertDefault
-                ? factory.Constant(null, mapping)
+                ? factory.Constant(null, property.ClrType, mapping)
                 : Visit(boxed.Operand) as SqlExpression
                     ?? throw new NotSupportedException("RETURNING values must be SQL-translatable scalar expressions.");
             value = factory.ApplyTypeMapping(value, mapping)!;
