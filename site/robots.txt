@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://huzder.github.io/ef.postgress.extensions/sitemap.xml

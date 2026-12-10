@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#09131d">
+  <title>EF.PostgresExtensions — PostgreSQL power. LINQ ergonomics.</title>
+  <meta name="description" content="Compose PostgreSQL CTEs, row locks, INSERT, UPDATE and DELETE RETURNING in EF Core LINQ. Native PostgreSQL 18 OLD/NEW. Tested against real PostgreSQL.">
+  <meta name="robots" content="index,follow">
+  <link rel="canonical" href="https://huzder.github.io/ef.postgress.extensions/">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="PostgreSQL power. LINQ ergonomics.">
+  <meta property="og:description" content="CTEs, row locks and RETURNING in ordinary EF Core IQueryable expressions. See real PostgreSQL SQL from executable tests.">
+  <meta property="og:url" content="https://huzder.github.io/ef.postgress.extensions/">
+  <meta property="og:site_name" content="EF.PostgresExtensions">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@type":"SoftwareSourceCode","name":"EF.PostgresExtensions","description":"Composable PostgreSQL CTEs, row locking and DML RETURNING for EF Core","codeRepository":"https://github.com/huzder/ef.postgress.extensions","programmingLanguage":"C#","runtimePlatform":".NET","url":"https://huzder.github.io/ef.postgress.extensions/"}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="header">
+  <div class="wrap nav">
+    <a href="./" class="brand"><img src="mark.svg" alt="" width="33" height="33"><span>EF<span class="brand-dot">.</span>PostgresExtensions</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#features">Features</a><a href="#examples">Examples</a><a href="#install">Install</a>
+      <a href="examples.html">Docs</a>
+    </nav>
+    <a class="button small outline" href="https://github.com/huzder/ef.postgress.extensions"><svg aria-hidden="true" viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><path d="M12 .8a11.2 11.2 0 0 0-3.54 21.83c.56.1.77-.24.77-.54v-2.08c-3.13.68-3.79-1.33-3.79-1.33-.51-1.3-1.25-1.65-1.25-1.65-1.03-.7.08-.68.08-.68 1.13.08 1.72 1.16 1.72 1.16 1.01 1.73 2.65 1.23 3.29.94.1-.73.4-1.23.72-1.51-2.5-.28-5.13-1.25-5.13-5.56 0-1.23.44-2.23 1.16-3.02-.12-.28-.5-1.43.11-2.98 0 0 .94-.3 3.08 1.15a10.7 10.7 0 0 1 5.6 0c2.14-1.45 3.08-1.15 3.08-1.15.61 1.55.23 2.7.11 2.98.72.79 1.16 1.79 1.16 3.02 0 4.32-2.63 5.28-5.14 5.56.4.35.76 1.03.76 2.08v3.07c0 .3.2.64.78.53A11.2 11.2 0 0 0 12 .8Z"/></svg> GitHub</a>
+  </div>
+</header>
+<main id="main">
+<section class="hero">
+  <div class="wrap hero-grid">
+    <div class="hero-copy">
+      <div class="release-pill"><span class="status-dot"></span> <a href="@@RELEASE_URL@@">Preview @@PREVIEW@@</a><span class="separator"></span> EF Core 9 · 10 · 11</div>
+      <h1>PostgreSQL power.<br><span>LINQ ergonomics.</span></h1>
+      <p class="lede">Your database can do more than SELECT. Give your EF Core queries the full shape of a PostgreSQL statement — without giving up composable, typed LINQ.</p>
+      <div class="hero-actions"><a class="button primary" href="#install">Get started <span aria-hidden="true">→</span></a><a class="button outline" href="#examples">Explore real SQL</a></div>
+      <p class="micro">CTEs · Row locks · DML RETURNING · Native OLD / NEW</p>
+    </div>
+    <div class="hero-demo">
+      <div class="window"><div class="window-bar"><span class="lights" aria-hidden="true"><i></i><i></i><i></i></span><span>ClaimWork.cs</span><span class="language">C# / LINQ</span></div>
+        <pre class="hero-code"><code><span class="kw">var</span> batch = db.Messages
+    .<span class="fn">Where</span>(m =&gt; m.State == <span class="num">0</span>)
+    .<span class="fn">OrderBy</span>(m =&gt; m.Id).<span class="fn">Take</span>(<span class="num">10</span>)
+    .<span class="fn">AsForUpdate</span>(RowLockWait.SkipLocked)
+    .<span class="fn">AsCte</span>();
+
+<span class="kw">var</span> changes = <span class="kw">await</span> batch
+    .<span class="fn">AsReturningUpdate</span>(set =&gt; set
+        .<span class="fn">Set</span>(m =&gt; m.State, m =&gt; m.State + <span class="num">1</span>))
+    .<span class="fn">ToListAsync</span>();</code></pre>
+      </div>
+      <div class="compile"><span>EF query pipeline</span><span class="arrow" aria-hidden="true">↓</span><span>One SQL statement</span></div>
+      <div class="window sql-window"><div class="window-bar"><span class="language sql-label">PostgreSQL 18</span><span>Statement shape · illustrative</span></div><pre><code><span class="kw">WITH</span> batch <span class="kw">AS</span> (
+  <span class="kw">SELECT</span> ... <span class="kw">ORDER BY</span> id <span class="kw">LIMIT</span> 10
+  <span class="accent">FOR UPDATE SKIP LOCKED</span>
+), changed <span class="kw">AS</span> (
+  <span class="kw">UPDATE</span> ... <span class="kw">FROM</span> batch
+  <span class="accent">RETURNING WITH (OLD AS o, NEW AS n)</span> ...
+)
+<span class="kw">SELECT</span> ... <span class="kw">FROM</span> changed;</code></pre></div>
+    </div>
+  </div>
+</section>
+<section class="proof" aria-label="Compatibility and verification">
+  <div class="wrap proof-grid">
+    <div><strong>9 / 10 / 11</strong><span>EF Core adapters</span></div>
+    <div><strong>PostgreSQL 18</strong><span>Real database in CI</span></div>
+    <div><strong>@@CASE_COUNT@@</strong><span>Executable SQL examples</span></div>
+    <div><strong>NativeAOT</strong><span>Prepared-command path tested</span></div>
+  </div>
+</section>
+<section class="section wrap" id="features">
+  <div class="eyebrow">THE MISSING PIECES</div>
+  <h2>Think in dataflows.<br>Execute in statements.</h2>
+  <p class="section-lede">When a business operation spans multiple row sets, don't manually assemble SQL strings or split every step into a separate database round trip. Describe the statement with LINQ.</p>
+  <div class="feature-grid">
+    <article class="feature"><span class="feature-icon" aria-hidden="true">WITH</span><h3>Composable CTEs</h3><p>Mark any supported query with <code>AsCte()</code>. Reference earlier definitions, join named row sets, project, filter and aggregate. Reuse one definition in the same SQL statement.</p><a href="#examples" data-example="dependent">See a CTE chain <span aria-hidden="true">→</span></a></article>
+    <article class="feature"><span class="feature-icon" aria-hidden="true">LOCK</span><h3>Concurrency you can express</h3><p>Four native row-lock strengths with <code>NOWAIT</code> and <code>SKIP LOCKED</code>. Build a queue claim or a locked batch in LINQ, then compose the next step.</p><a href="#examples" data-example="row-locks">See lock modes <span aria-hidden="true">→</span></a></article>
+    <article class="feature"><span class="feature-icon" aria-hidden="true">DML</span><h3>Write and read the result</h3><p>INSERT SELECT, UPDATE FROM and DELETE USING with RETURNING. Treat the actual affected rows as a queryable source for further SQL composition.</p><a href="#examples" data-example="update-join">See joined updates <span aria-hidden="true">→</span></a></article>
+    <article class="feature"><span class="feature-icon" aria-hidden="true">O/N</span><h3>Native OLD and NEW</h3><p>PostgreSQL 18 returns both row images in the same mutation. No preliminary SELECT pretending to be the old value. Use the returned images for audit and domain decisions.</p><a href="#examples" data-example="update">See old / new <span aria-hidden="true">→</span></a></article>
+    <article class="feature"><span class="feature-icon" aria-hidden="true">EF</span><h3>Ordinary EF queries</h3><p>Keep <code>IQueryable&lt;T&gt;</code>, existing Npgsql parameter handling, query compilation and standard EF async execution. Automatic registration for supported direct <code>UseNpgsql</code> calls.</p><a href="#install">Install in your project <span aria-hidden="true">→</span></a></article>
+    <article class="feature"><span class="feature-icon" aria-hidden="true">AOT</span><h3>A prepared native path</h3><p>Prepare a fixed SQL shape on a JIT build host. Execute typed parameters with Npgsql in a trimmed or NativeAOT process — without running EF's expression translator there.</p><a href="#native">Understand the boundary <span aria-hidden="true">→</span></a></article>
+  </div>
+</section>
+<section class="section examples-section" id="examples">
+  <div class="wrap">
+    <div class="eyebrow">NO HAND-WRITTEN DEMO SQL</div>
+    <h2>Read the LINQ. Inspect what ran.</h2>
+    <p class="section-lede">These examples are extracted from the published release's executable C# tests and PostgreSQL's own completed statement logs. The SQL is not reconstructed or invented for this website.</p>
+    <div class="explorer">
+      <div class="example-tabs" role="tablist" aria-label="SQL scenarios">@@TABS@@</div>
+      @@PANELS@@
+    </div>
+    <div class="examples-footer"><p class="micro">Captured on the disposable test database · positional PostgreSQL parameters · EF Core 10 shown here</p><a class="button outline" href="examples.html">All @@CASE_COUNT@@ examples · EF 9 / 10 / 11 <span aria-hidden="true">→</span></a></div>
+  </div>
+</section>
+<section class="section wrap" id="install">
+  <div class="eyebrow">START IN MINUTES</div>
+  <h2>Same EF. More PostgreSQL.</h2>
+  <p class="section-lede">Choose the package major that matches your EF Core / Npgsql provider major. Preview releases are versioned together.</p>
+  <div class="install-grid">
+    <div class="install-card">
+      <div class="step-label">01 / Install</div>
+      <label for="major">EF Core version</label>
+      <select id="major"><option value="9">EF Core 9 · .NET 8+</option><option value="10" selected>EF Core 10 · .NET 10+</option><option value="11">EF Core 11 · .NET 11+</option></select>
+      <div class="command"><code id="install-command" data-preview="@@PREVIEW@@">dotnet add package EF.PostgresExtensions --version 10.0.0-preview.@@PREVIEW@@</code><button class="copy" data-copy="install-command" type="button" aria-label="Copy install command">Copy</button></div>
+      <p class="micro">Automatic registration requires Roslyn 4.12+ (.NET 9 SDK or newer); match your actual target framework and provider.</p>
+      <a id="nuget-version" href="https://www.nuget.org/packages/EF.PostgresExtensions/10.0.0-preview.@@PREVIEW@@">View this version on NuGet <span aria-hidden="true">↗</span></a>
+    </div>
+    <div class="install-card">
+      <div class="step-label">02 / Configure</div>
+      <h3>Use your existing DbContext</h3>
+      <pre><code id="configure-code">options.UseNpgsql(connectionString, pg =&gt;
+    pg.SetPostgresVersion(18, 0)
+      .UsePostgresExtensions());</code></pre>
+      <p>Explicit registration is supported. The packaged source generator also registers supported direct <code>UseNpgsql</code> calls automatically.</p>
+      <a href="https://github.com/huzder/ef.postgress.extensions#di-registration">Registration details and opt-out <span aria-hidden="true">↗</span></a>
+    </div>
+  </div>
+  <div class="install-ready"><div><strong>03 / Compose and execute</strong><p>Use normal EF async operators, including <code>ToListAsync()</code>, on the resulting query. For row locks that span statements, use an explicit transaction.</p></div><a class="button primary" href="examples.html">Open executable examples →</a></div>
+</section>
+<section class="section architecture-section" id="native">
+  <div class="wrap architecture-grid">
+    <div><div class="eyebrow">BUILT INTO THE PIPELINE</div><h2>Extend EF.<br>Don't replace it.</h2><p class="section-lede">Query operators mark intent. EF translates the relational expression tree. CTE definitions are hoisted in dependency order; local row locks and DML are rendered with Npgsql's SQL generation.</p><p>Parameters and standard EF execution remain in the provider pipeline. The library includes source-linked symbols and a separate build-host preparation API for native execution.</p><a href="https://github.com/huzder/ef.postgress.extensions/tree/main/ef.postgress.extensions/Generation">Explore the implementation ↗</a></div>
+    <div class="pipeline"><div><span>01</span><strong>LINQ / IQueryable</strong><small>Typed, composable query expressions</small></div><div><span>02</span><strong>EF + Npgsql translation</strong><small>SQL AST, aliases, parameters and shapers</small></div><div><span>03</span><strong>PostgreSQL extensions</strong><small>WITH definitions · row locks · RETURNING</small></div><div><span>04</span><strong>Database execution</strong><small>Standard EF async materialization</small></div></div>
+  </div>
+</section>
+<section class="section wrap" id="limits">
+  <div class="eyebrow">KNOW THE CONTRACT</div>
+  <h2>Transparent about the preview.</h2>
+  <div class="faq">
+    <details open><summary>What is supported today?</summary><p>Nonrecursive uncorrelated CTEs, row locks on supported physical-table sources, and INSERT/UPDATE/DELETE RETURNING for supported single-table entities. PostgreSQL 18 is the tested target for native OLD/NEW.</p></details>
+    <details><summary>What is not yet supported?</summary><p>Recursive or correlated CTEs, explicit FOR UPDATE OF aliases, shared-scope split queries, upsert, and grouped or paginated mutation sources. See the README for the entity mapping and join restrictions.</p></details>
+    <details><summary>Does it support NativeAOT?</summary><p>Only the prepared-command path is a supported native contract. Prepare a fixed SQL shape on a JIT build host, then execute it with Npgsql and explicit provider parameter types. EF runtime translation is not advertised as NativeAOT compatible.</p></details>
+    <details><summary>What happens when I enumerate a RETURNING query?</summary><p>It executes a mutation, not a repeatable read. Compose within the statement to consume the affected rows, and don't enumerate the operation twice unless you intend to mutate twice. Data-modifying CTEs share a statement snapshot; communicate through RETURNING.</p></details>
+    <details><summary>Does it guarantee better performance?</summary><p>No blanket speed claims. A composed statement can avoid additional client/server round trips, but plan quality depends on indexes, query shape and PostgreSQL's optimizer. Measure your workload with EXPLAIN ANALYZE.</p></details>
+  </div>
+</section>
+<section class="closing">
+  <div class="wrap closing-inner"><div class="eyebrow">HELP SHAPE THE NEXT RELEASE</div><h2>What would you build<br>with PostgreSQL-aware LINQ?</h2><p>Try it in a real workflow. Star the repository if it solves a problem for you. Bring your CTE, lock or RETURNING use case to GitHub.</p><div class="hero-actions"><a class="button primary" href="https://github.com/huzder/ef.postgress.extensions">Star on GitHub <span aria-hidden="true">☆</span></a><a class="button outline" href="https://www.nuget.org/packages/EF.PostgresExtensions">Get the package</a><a class="button text-button" href="https://github.com/huzder/ef.postgress.extensions/issues/new">Share a use case →</a></div></div>
+</section>
+</main>
+<footer><div class="wrap footer"><a href="./" class="brand"><img src="mark.svg" width="30" height="30" alt=""> EF.PostgresExtensions</a><div class="footer-links"><a href="https://github.com/huzder/ef.postgress.extensions">Source</a><a href="@@RELEASE_URL@@">Release</a><a href="examples.html">Examples</a><a href="https://github.com/huzder/ef.postgress.extensions/issues">Issues</a><a href="https://www.nuget.org/packages/EF.PostgresExtensions">NuGet</a></div><p>Independent preview library. Not an official Microsoft or Npgsql product.</p></div></footer>
+</body>
+</html>

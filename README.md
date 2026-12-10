@@ -1,6 +1,26 @@
-# ef.postgress.extensions
+# EF.PostgresExtensions
 
-PostgreSQL query composition over ordinary EF Core IQueryable expressions.
+**PostgreSQL power. LINQ ergonomics.**
+
+[![NuGet](https://img.shields.io/nuget/vpre/EF.PostgresExtensions?label=NuGet&color=0f766e)](https://www.nuget.org/packages/EF.PostgresExtensions)
+[![NuGet downloads](https://img.shields.io/nuget/dt/EF.PostgresExtensions)](https://www.nuget.org/packages/EF.PostgresExtensions)
+[![CI](https://github.com/huzder/ef.postgress.extensions/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/huzder/ef.postgress.extensions/actions/workflows/build.yml)
+[![GitHub stars](https://img.shields.io/github/stars/huzder/ef.postgress.extensions)](https://github.com/huzder/ef.postgress.extensions/stargazers)
+
+[**Project website**](https://huzder.github.io/ef.postgress.extensions/) · [**Executable SQL examples**](https://huzder.github.io/ef.postgress.extensions/examples.html) · [NuGet](https://www.nuget.org/packages/EF.PostgresExtensions) · [Releases](https://github.com/huzder/ef.postgress.extensions/releases)
+
+Compose PostgreSQL CTEs, row locks, INSERT / UPDATE / DELETE RETURNING and native PostgreSQL 18 OLD / NEW over ordinary EF Core IQueryable expressions. One composable query pipeline, without hand-written SQL strings. Tested against a real PostgreSQL 18 server on EF Core 9, 10 and 11.
+
+```csharp
+var batch = db.Messages.Where(m => m.State == 0)
+    .OrderBy(m => m.Id).Take(10)
+    .AsForUpdate(RowLockWait.SkipLocked).AsCte();
+
+var changes = await batch.AsReturningUpdate(set =>
+    set.Set(m => m.State, m => m.State + 1)).ToListAsync();
+```
+
+**Preview:** see the supported query shapes and limitations below. If the library helps with a real PostgreSQL use case, star the repository or share your scenario in [Issues](https://github.com/huzder/ef.postgress.extensions/issues).
 
 ## CTE API
 
@@ -154,7 +174,7 @@ dotnet test ef.postgress.extensions.slnx
 
 GitHub Actions starts a real PostgreSQL 18 service before running the test suite.
 The E2E tests execute ordinary EF LINQ queries through an open Npgsql connection and assert the materialized results.
-They use connection-local temporary tables; no persistent schema is required.
+Most tests use connection-local temporary tables; the contention test creates and drops a shared test table.
 
 For a local run (Docker optional if you already have a test database):
 
@@ -178,11 +198,11 @@ The same public API is built against each EF Core major independently.
 The package major matches the provider major; targeting a newer .NET runtime
 does not automatically switch the EF adapter.
 
-| EfCoreMajor | TFM | Npgsql EF dependency range | Package version (draft) |
+| EfCoreMajor | TFM | Npgsql EF dependency range | Package major |
 | --- | --- | --- | --- |
-| 9 | net8.0 | [9.0.4,10.0.0) | 9.0.0-preview.3 |
-| 10 (default) | net10.0 | [10.0.4,11.0.0) | 10.0.0-preview.3 |
-| 11 | net11.0 | [11.0.0,12.0.0) | 11.0.0-preview.3 |
+| 9 | net8.0 | [9.0.4,10.0.0) | 9 |
+| 10 (default) | net10.0 | [10.0.4,11.0.0) | 10 |
+| 11 | net11.0 | [11.0.0,12.0.0) | 11 |
 
 ```sh
 dotnet test ef.postgress.extensions.slnx -p:EfCoreMajor=9
@@ -323,4 +343,4 @@ Documentation-only test changes regenerate CI artifacts but do not by themselves
 trigger a new library release unless package configuration changes.
 
 Inspired by [Microsoft Learn — CTE examples](https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql).
-Recursive CTEs and locking are intentionally omitted until LINQ translation supports them.
+Recursive CTEs are not yet supported. The published website displays executable examples from the latest release with a successful NuGet upload marker.
