@@ -1,0 +1,9 @@
+<Project>
+  <PropertyGroup>
+    <EFPostgresExtensionsAutoRegistration Condition="'$(EFPostgresExtensionsAutoRegistration)' == ''">true</EFPostgresExtensionsAutoRegistration>
+    <InterceptorsPreviewNamespaces Condition="'$(EFPostgresExtensionsAutoRegistration)' != 'false'">$(InterceptorsPreviewNamespaces);EF.PostgresExtensions.Generated</InterceptorsPreviewNamespaces>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="EFPostgresExtensionsAutoRegistration" />
+  </ItemGroup>
+</Project>

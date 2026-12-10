@@ -37,6 +37,23 @@ jobs:
             11.0.x
       - run: dotnet test ef.postgress.extensions.slnx --configuration Release -p:EfCoreMajor=${{ matrix.ef }}
       - run: dotnet pack ef.postgress.extensions/ef.postgress.extensions.csproj --configuration Release -p:EfCoreMajor=${{ matrix.ef }} --no-build -o artifacts
+      - name: Test actual NuGet package in isolated consumer
+        shell: bash
+        run: |
+          case "${{ matrix.ef }}" in
+            9) tfm=net8.0 ;;
+            10) tfm=net10.0 ;;
+            11) tfm=net11.0 ;;
+          esac
+          for mode in true false; do
+            consumer="$RUNNER_TEMP/package-consumer-$mode"
+            mkdir -p "$consumer"
+            cp tests/PackageConsumer/* "$consumer/"
+            EXPECTED_AUTOREGISTRATION="$mode" dotnet run --project "$consumer/PackageConsumer.csproj" -c Release \
+              -p:EfCoreMajor=${{ matrix.ef }} -p:ConsumerTargetFramework="$tfm" \
+              -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts" \
+              -p:EFPostgresExtensionsAutoRegistration="$mode"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: nuget-ef${{ matrix.ef }}

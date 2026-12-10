@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <PackageId>EF.PostgresExtensions</PackageId>
-    <Version>$(EfCoreMajor).0.0-preview.1</Version>
+    <Version>$(EfCoreMajor).0.0-preview.2</Version>
     <Description>Composable PostgreSQL CTE extensions for EF Core $(EfCoreMajor).</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -12,6 +12,12 @@
   <ItemGroup>
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEfVersionRange)" />
     <None Include="../README.md" Pack="true" PackagePath="/" />
+    <ProjectReference Include="../ef.postgress.extensions.Generator/ef.postgress.extensions.Generator.csproj"
+                      ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="../ef.postgress.extensions.Generator/bin/ef$(EfCoreMajor)/$(Configuration)/netstandard2.0/ef.postgress.extensions.Generator.dll"
+          Pack="true" PackagePath="analyzers/dotnet/cs/" Visible="false" />
+    <None Update="buildTransitive/EF.PostgresExtensions.targets"
+          Pack="true" PackagePath="buildTransitive/EF.PostgresExtensions.targets" />
   </ItemGroup>
 
 </Project>

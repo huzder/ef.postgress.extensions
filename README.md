@@ -141,9 +141,9 @@ does not automatically switch the EF adapter.
 
 | EfCoreMajor | TFM | Npgsql EF dependency range | Package version (draft) |
 | --- | --- | --- | --- |
-| 9 | net8.0 | [9.0.4,10.0.0) | 9.0.0-preview.1 |
-| 10 (default) | net10.0 | [10.0.4,11.0.0) | 10.0.0-preview.1 |
-| 11 | net11.0 | [11.0.0,12.0.0) | 11.0.0-preview.1 |
+| 9 | net8.0 | [9.0.4,10.0.0) | 9.0.0-preview.2 |
+| 10 (default) | net10.0 | [10.0.4,11.0.0) | 10.0.0-preview.2 |
+| 11 | net11.0 | [11.0.0,12.0.0) | 11.0.0-preview.2 |
 
 ```sh
 dotnet test ef.postgress.extensions.slnx -p:EfCoreMajor=9
@@ -172,9 +172,7 @@ Alternatively use `options.UseNpgsql(connectionString).UsePostgresExtensions()`.
 The same options API works with `AddDbContextPool`, `AddDbContextFactory` and
 `OnConfiguring`. The extension registers the singleton SQL generator factory
 in EF's internal service provider, not the application's DI container.
-It is idempotent, does not change unconfigured contexts, and does not replace
-the Npgsql provider itself. Installing the NuGet alone does not globally
-activate the extension.
+It is idempotent and does not replace the Npgsql provider itself. With the packaged source generator, direct UseNpgsql calls in consumer source code automatically enable it (see below).
 
 If you explicitly supply an EF internal service provider:
 
@@ -190,3 +188,35 @@ options.UseNpgsql(connectionString)
 
 The caller owns that service provider and its lifetime. A third-party custom
 SQL generator factory is not automatically composable with this extension.
+
+### Automatic registration from the NuGet package
+
+The package includes an incremental Roslyn generator and a buildTransitive
+targets file. A direct package reference automatically intercepts supported
+Npgsql `UseNpgsql` calls in the consumer's C# source and invokes the original
+provider method followed by `UsePostgresExtensions()`. No application code
+changes are required:
+
+```csharp
+services.AddDbContext<AppDbContext>(options => options.UseNpgsql(connectionString));
+```
+
+The generator uses semantic binding, not text replacement. It preserves
+overload selection, generic arguments and callbacks. The package requires a
+Roslyn 4.12+ compiler (.NET 9 SDK or newer), even when targeting net8.0.
+The compiler interceptor namespace is configured by the package itself.
+Disable automatic registration if desired:
+
+```xml
+<PropertyGroup>
+  <EFPostgresExtensionsAutoRegistration>false</EFPostgresExtensionsAutoRegistration>
+</PropertyGroup>
+```
+
+Explicit `UsePostgresExtensions()` remains supported. Calls inside precompiled
+assemblies, delegate method groups, expression trees and other generators'
+output are not intercepted. Projects supplying their own EF internal service
+provider still need explicit `AddEntityFrameworkPostgresExtensions()`.
+Interception requires a compatible C# compiler; another interceptor targeting
+the same call site is a compile-time conflict. CI builds an isolated consumer
+using the actual .nupkg and verifies both automatic registration and opt-out.
