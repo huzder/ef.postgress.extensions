@@ -33,7 +33,7 @@ public class RegistrationTests
         var builder = new DbContextOptionsBuilder<TestContext>();
         Assert.Same(builder, builder.UsePostgresExtensions());
         builder.UseNpgsql(Connection).UsePostgresExtensions().UsePostgresExtensions();
-        Assert.Single(builder.Options.Extensions.Where(e => e.GetType().Name == "PostgresExtensionsOptionsExtension"));
+        Assert.Single(builder.Options.Extensions, e => e.GetType().Name == "PostgresExtensionsOptionsExtension");
 
         using var db = new TestContext(builder.Options);
         AssertEnabled(db);
@@ -83,7 +83,7 @@ public class RegistrationTests
         var services = new ServiceCollection();
         services.AddEntityFrameworkNpgsql().AddEntityFrameworkPostgresExtensions()
             .AddEntityFrameworkPostgresExtensions();
-        Assert.Single(services.Where(d => d.ServiceType == typeof(IQuerySqlGeneratorFactory)));
+        Assert.Single(services, d => d.ServiceType == typeof(IQuerySqlGeneratorFactory));
         using var provider = services.BuildServiceProvider();
         using var db = new TestContext(new DbContextOptionsBuilder<TestContext>()
             .UseNpgsql(Connection).UsePostgresExtensions().UseInternalServiceProvider(provider).Options);
@@ -94,18 +94,24 @@ public class RegistrationTests
     public void Explicit_Internal_Provider_Without_Registration_Is_Rejected()
     {
         using var provider = new ServiceCollection().AddEntityFrameworkNpgsql().BuildServiceProvider();
-        using var db = new TestContext(new DbContextOptionsBuilder<TestContext>()
-            .UseNpgsql(Connection).UsePostgresExtensions().UseInternalServiceProvider(provider).Options);
-        var error = Assert.Throws<InvalidOperationException>(() => _ = db.Model);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var db = new TestContext(new DbContextOptionsBuilder<TestContext>()
+                .UseNpgsql(Connection).UsePostgresExtensions().UseInternalServiceProvider(provider).Options);
+            _ = db.Model;
+        });
         Assert.Contains("AddEntityFrameworkPostgresExtensions", error.Message);
     }
 
     [Fact]
     public void Missing_Npgsql_Is_Rejected()
     {
-        using var db = new TestContext(new DbContextOptionsBuilder<TestContext>()
-            .UsePostgresExtensions().Options);
-        var error = Assert.Throws<InvalidOperationException>(() => _ = db.Model);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+        {
+            using var db = new TestContext(new DbContextOptionsBuilder<TestContext>()
+                .UsePostgresExtensions().Options);
+            _ = db.Model;
+        });
         Assert.Contains("UseNpgsql", error.Message);
     }
 
