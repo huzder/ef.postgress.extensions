@@ -24,6 +24,13 @@ CASES.update({
     "insert": ("INSERT SELECT returning", "Insert from a CTE and materialize inserted rows."),
     "insert-default": ("INSERT returning database defaults", "Omit columns and return the actual database-generated values."),
 })
+CASES.update({
+    "update-join": ("UPDATE FROM with joined setters", "Use the complete joined row for SET and return native OLD/NEW."),
+    "update-join-target": ("UPDATE selected joined entity", "Select the target from the inner side of a join."),
+    "delete-join": ("DELETE USING", "Delete the selected target from a join."),
+    "update-left": ("UPDATE with LEFT JOIN", "Preserve an outer join as a keyed derived source."),
+    "update-cte": ("UPDATE with a CTE source", "Join a named SELECT definition and update the target once."),
+})
 MAJORS = (9, 10, 11)
 SOURCE = "ef.postgress.extensions.Tests/EndToEnd/CteDocumentationTests.cs"
 BASE = "https://github.com/huzder/ef.postgress.extensions"
@@ -85,7 +92,7 @@ pre{margin:0 0 10px;background:var(--code);padding:14px;border-radius:6px;overfl
                 parts.append(f'<details><summary>Original server log</summary><pre><code>{esc(log)}</code></pre></details>')
             parts.append('</details>')
         parts.append('</div></div></section>')
-    parts.append('<aside><h2>Scope</h2><p>Nonrecursive CTE definitions, SELECT consumers and single-table INSERT/UPDATE/DELETE RETURNING are covered. OLD/NEW requires PostgreSQL 18. Recursive and correlated CTEs, locking and complex mutation sources are not yet supported.</p><p>Scenario inspiration: <a href="https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql">Microsoft Learn: common table expressions</a>. PostgreSQL logs are captured from the disposable E2E database, with synthetic data only.</p></aside></main></body></html>')
+    parts.append('<aside><h2>Scope</h2><p>Nonrecursive CTE definitions, SELECT consumers and INSERT/UPDATE/DELETE RETURNING with joins are covered. OLD/NEW requires PostgreSQL 18. Recursive and correlated CTEs, locking and grouped or paginated mutation sources are not yet supported.</p><p>Scenario inspiration: <a href="https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql">Microsoft Learn: common table expressions</a>. PostgreSQL logs are captured from the disposable E2E database, with synthetic data only.</p></aside></main></body></html>')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(parts), encoding="utf-8")
 

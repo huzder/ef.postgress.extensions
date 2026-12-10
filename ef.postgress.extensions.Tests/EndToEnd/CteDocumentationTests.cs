@@ -243,6 +243,102 @@ public sealed class CteDocumentationTests
         await CaptureAsync(db, "insert-default", 1);
     }
 
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Update_joined_source()
+    {
+        await using var db = await OpenAsync("update-join");
+        // snippet: update-join
+        var joined = from m in db.Messages
+                     join p in db.Messages.Where(p => p.Id <= 2)
+                         on m.Id equals p.Id + 2
+                     select new { Target = m, Source = p };
+
+        var updated = joined.AsReturningUpdate(x => x.Target,
+            set => set.Set(m => m.State, x => x.Target.State + x.Source.Id)
+                      .Set(m => m.Text, x => x.Source.Text));
+
+        var rows = await updated.OrderBy(x => x.Updated.Id).ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { (3, 1, 2, "one"), (4, 0, 2, "two") },
+            rows.Select(x => (x.Updated.Id, x.Prev.State, x.Updated.State, x.Updated.Text)));
+        Assert.Equal(new[] { "three", "four" }, rows.Select(x => x.Prev.Text));
+        await CaptureAsync(db, "update-join", 1);
+        Assert.Equal(2, await db.Messages.CountAsync(m => m.State == 2));
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Update_target_selected_from_inner_side()
+    {
+        await using var db = await OpenAsync("update-join-target");
+        // snippet: update-join-target
+        var targets = from p in db.Messages.Where(p => p.Id <= 2)
+                      join m in db.Messages on p.Id + 2 equals m.Id
+                      select m;
+        var rows = await targets.AsReturningUpdate(set => set.Set(m => m.State, m => m.State + 5))
+            .OrderBy(x => x.Updated.Id).ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { (3, 1, 6), (4, 0, 5) },
+            rows.Select(x => (x.Updated.Id, x.Prev.State, x.Updated.State)));
+        await CaptureAsync(db, "update-join-target", 1);
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Delete_joined_source()
+    {
+        await using var db = await OpenAsync("delete-join");
+        // snippet: delete-join
+        var joined = from p in db.Messages.Where(p => p.Id <= 2)
+                     join m in db.Messages on p.Id + 2 equals m.Id
+                     select new { p, m };
+        var rows = await joined.AsReturningDelete(x => x.m).OrderBy(x => x.Id).ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { 3, 4 }, rows.Select(x => x.Id));
+        await CaptureAsync(db, "delete-join", 1);
+        Assert.Equal(new[] { 1, 2, 5 }, await db.Messages.OrderBy(x => x.Id).Select(x => x.Id).ToListAsync());
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Update_left_join()
+    {
+        await using var db = await OpenAsync("update-left");
+        // snippet: update-left
+        var joined = from m in db.Messages.Where(m => m.Id >= 4)
+                     join p in db.Messages.Where(p => p.Id == 1)
+                         on m.Id equals p.Id + 3 into matches
+                     from p in matches.DefaultIfEmpty()
+                     select new { Target = m, Source = p };
+        var rows = await joined.AsReturningUpdate(x => x.Target,
+                set => set.Set(m => m.State, x => x.Source == null ? 99 : x.Source.Id))
+            .OrderBy(x => x.Updated.Id).ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { (4, 0, 1), (5, 0, 99) },
+            rows.Select(x => (x.Updated.Id, x.Prev.State, x.Updated.State)));
+        await CaptureAsync(db, "update-left", 1);
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Update_joined_cte()
+    {
+        await using var db = await OpenAsync("update-cte");
+        // snippet: update-cte
+        var candidates = db.Messages.Where(m => m.Id <= 2).AsCte();
+        var joined = from m in db.Messages
+                     join p in candidates on m.Id equals p.Id + 3
+                     select new { Target = m, Source = p };
+        var rows = await joined.AsReturningUpdate(x => x.Target,
+                set => set.Set(m => m.State, x => x.Source.Id + 20))
+            .OrderBy(x => x.Updated.Id).ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { (4, 0, 21), (5, 0, 22) },
+            rows.Select(x => (x.Updated.Id, x.Prev.State, x.Updated.State)));
+        await CaptureAsync(db, "update-cte", 1);
+    }
+
     private static string? OutputDirectory => Environment.GetEnvironmentVariable("POSTGRES_CTE_DOCS_DIRECTORY");
 
     private static async Task<ExampleContext> OpenAsync(string id)
@@ -332,8 +428,19 @@ public sealed class CteDocumentationTests
                     Assert.All(entries, entry => Assert.DoesNotContain("__ef_cte_1 AS (", entry.Sql));
                 if (id == "update-new")
                     Assert.All(entries, entry => Assert.Equal(1, Regex.Matches(entry.Sql, @"\bUPDATE\s", RegexOptions.IgnoreCase).Count));
-                if (id.StartsWith("update", StringComparison.Ordinal) || id.StartsWith("insert", StringComparison.Ordinal) || id == "delete")
+                if (id.StartsWith("update", StringComparison.Ordinal) || id.StartsWith("insert", StringComparison.Ordinal) || id.StartsWith("delete", StringComparison.Ordinal))
                     Assert.All(entries, entry => Assert.Contains("RETURNING ", entry.Sql));
+                if (id is "update-join" or "update-join-target" or "update-cte")
+                    Assert.All(entries, entry =>
+                    {
+                        Assert.Contains("FROM ", entry.Sql);
+                        Assert.Contains("WITH (OLD AS", entry.Sql);
+                        Assert.DoesNotContain("AS __ef_source", entry.Sql);
+                    });
+                if (id == "delete-join")
+                    Assert.All(entries, entry => Assert.Contains("USING ", entry.Sql));
+                if (id == "update-left")
+                    Assert.All(entries, entry => Assert.Contains("LEFT JOIN", entry.Sql));
                 if (id == "parameters")
                 {
                     Assert.All(entries, entry => Assert.Contains("$1", entry.Sql));

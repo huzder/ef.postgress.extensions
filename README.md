@@ -58,13 +58,11 @@ uses the target row's current values rather than a client-side calculation.
 INSERT emits INSERT SELECT and leaves omitted columns to database defaults.
 The returned objects are detached row images, not tracked entities.
 PostgreSQL 18+ with `UseNpgsql(cs, pg => pg.SetPostgresVersion(18, 0))` is required
-for both UPDATE row images; use `AsReturningUpdateNew` for only the new image
-on earlier PostgreSQL versions. DELETE returns the deleted row.
+for this package's UPDATE OLD/NEW contract. No legacy emulation. DELETE returns the deleted row.
 
 Current limits: single-table scalar entities with public parameterless
 constructors and writable mapped properties, no value converters or
-navigations. UPDATE/DELETE require a single target table and WHERE; joins,
-ordering, pagination and key changes are rejected. INSERT requires a DbSet
+navigations. UPDATE/DELETE support joined sources; ordering, pagination, grouping, DISTINCT and key changes are rejected. INSERT requires a DbSet
 target and explicit member initializer. No upsert or DEFAULT VALUES-only
 insert. A RETURNING query is a mutation on enumeration, not a repeatable read.
 Reusing one operation instance in the same statement shares its CTE; separate
@@ -73,6 +71,37 @@ keys). Do not modify the same physical row in multiple CTEs in a statement.
 PostgreSQL data-modifying CTEs execute with a shared snapshot; use their
 RETURNING rows, not a fresh target-table read, to communicate changes.
 No split-query or nested collection materialization contract.
+
+### Mutations with JOIN
+
+```csharp
+var joined = from m in db.Messages
+             join p in db.Messages.Where(p => p.Id <= 2)
+                 on m.Id equals p.Id + 2
+             select new { Target = m, Source = p };
+
+var updated = joined.AsReturningUpdate(x => x.Target,
+    set => set.Set(m => m.State, x => x.Target.State + x.Source.Id)
+              .Set(m => m.Text, x => x.Source.Text));
+
+var rows = await updated.ToListAsync();
+foreach (var (current, previous) in rows)
+{
+    // Native PostgreSQL 18 NEW and OLD row images.
+}
+```
+
+Alternatively, select the entity from a join first and use the original
+one-argument overload. For DELETE use `joined.AsReturningDelete(x => x.Target)`.
+Inner/cross joins with a directly mapped target are emitted as UPDATE FROM or
+DELETE USING. Outer joins and derived targets use a derived SELECT matched
+against the physical target primary key (including composite keys).
+The latter evaluates SET values in the joined statement snapshot rather than
+recalculating them against a concurrently updated target row; use appropriate
+transaction isolation if that distinction matters. As in PostgreSQL UPDATE
+FROM, each target key must match at most one source row for deterministic SET
+values; a target row is updated only once, and duplicate matches do not have
+a defined winner. OLD/NEW are always the native actual modified row images.
 
 `AsForUpdate` remains an independent draft.
 

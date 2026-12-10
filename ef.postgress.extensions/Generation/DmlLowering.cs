@@ -15,12 +15,21 @@ internal static class DmlLowering
     internal static bool IsModification(MethodCallExpression call)
         => call.Method.DeclaringType == typeof(DmlMarkers)
             && call.Method.Name is nameof(DmlMarkers.Update) or nameof(DmlMarkers.UpdateNew)
-                or nameof(DmlMarkers.Delete) or nameof(DmlMarkers.Insert);
+                or nameof(DmlMarkers.Delete) or nameof(DmlMarkers.Insert)
+                or nameof(DmlMarkers.UpdateJoined) or nameof(DmlMarkers.UpdateNewJoined) or nameof(DmlMarkers.DeleteJoined);
 
     internal static (Expression Query, string Operation, string Entity) Lower(
         MethodCallExpression call, IModel model, Expression source)
     {
-        var operation = call.Method.Name;
+        var joined = call.Method.Name is nameof(DmlMarkers.UpdateJoined)
+            or nameof(DmlMarkers.UpdateNewJoined) or nameof(DmlMarkers.DeleteJoined);
+        var operation = call.Method.Name switch
+        {
+            nameof(DmlMarkers.UpdateJoined) => nameof(DmlMarkers.Update),
+            nameof(DmlMarkers.UpdateNewJoined) => nameof(DmlMarkers.UpdateNew),
+            nameof(DmlMarkers.DeleteJoined) => nameof(DmlMarkers.Delete),
+            var name => name
+        };
         var types = call.Method.GetGenericArguments();
         var entityType = types[^1];
         var entity = model.FindEntityType(entityType)
@@ -41,6 +50,14 @@ internal static class DmlLowering
             throw new NotSupportedException("RETURNING requires writable mapped CLR properties without value converters.");
 
         var row = Expression.Parameter(types[0], "row");
+        Expression targetRow = row;
+        if (joined)
+        {
+            var selector = Unquote(call.Arguments[1]);
+            targetRow = ReplacingExpressionVisitor.Replace(selector.Parameters[0], row, selector.Body);
+            if (targetRow is not (MemberExpression or ParameterExpression))
+                throw new NotSupportedException("Select an existing target entity from the joined source.");
+        }
         var assignments = new Dictionary<IProperty, Expression>();
         if (operation == nameof(DmlMarkers.Insert))
         {
@@ -59,11 +76,12 @@ internal static class DmlLowering
         }
         else if (operation is nameof(DmlMarkers.Update) or nameof(DmlMarkers.UpdateNew))
         {
-            var lambda = Unquote(call.Arguments[1]);
+            var lambda = Unquote(call.Arguments[joined ? 2 : 1]);
             var body = lambda.Body;
             while (body is MethodCallExpression setter
                 && setter.Method.DeclaringType?.IsGenericType == true
-                && setter.Method.DeclaringType.GetGenericTypeDefinition() == typeof(UpdateSetters<>)
+                && (setter.Method.DeclaringType.GetGenericTypeDefinition() == typeof(UpdateSetters<>)
+                    || setter.Method.DeclaringType.GetGenericTypeDefinition() == typeof(UpdateSetters<,>))
                 && setter.Method.Name == nameof(UpdateSetters<int>.Set))
             {
                 var propertyLambda = Unquote(setter.Arguments[0]);
@@ -107,8 +125,9 @@ internal static class DmlLowering
                 }
                 else
                 {
-                    role = previous ? DmlValueRole.Previous : DmlValueRole.Current;
-                    value = Expression.Property(row, property.PropertyInfo!);
+                    role = previous ? DmlValueRole.Previous
+                        : property.IsPrimaryKey() ? DmlValueRole.Key : DmlValueRole.Current;
+                    value = Expression.Property(targetRow, property.PropertyInfo!);
                 }
                 if (value.Type != property.ClrType)
                     value = Expression.Convert(value, property.ClrType);

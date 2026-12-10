@@ -52,6 +52,42 @@ public static partial class Extensions
         return query.Provider.CreateQuery<T>(Expression.Call(method, query.Expression, Identity()));
     }
 
+    /// <summary>Updates a selected entity using values from the complete joined row.</summary>
+    public static IQueryable<ReturningUpdate<TEntity>> AsReturningUpdate<TSource, TEntity>(
+        this IQueryable<TSource> query, Expression<Func<TSource, TEntity>> target,
+        Expression<Func<UpdateSetters<TSource, TEntity>, UpdateSetters<TSource, TEntity>>> setters)
+        => JoinedDmlQuery(query, target, setters, DmlMarkers.UpdateJoined<TSource, TEntity>);
+
+    public static IQueryable<TEntity> AsReturningUpdateNew<TSource, TEntity>(
+        this IQueryable<TSource> query, Expression<Func<TSource, TEntity>> target,
+        Expression<Func<UpdateSetters<TSource, TEntity>, UpdateSetters<TSource, TEntity>>> setters)
+        => JoinedDmlQuery(query, target, setters, DmlMarkers.UpdateNewJoined<TSource, TEntity>);
+
+    public static IQueryable<TEntity> AsReturningDelete<TSource, TEntity>(
+        this IQueryable<TSource> query, Expression<Func<TSource, TEntity>> target)
+    {
+        RequireEf(query);
+        ArgumentNullException.ThrowIfNull(target);
+        var method = ((Func<IQueryable<TSource>, Expression<Func<TSource, TEntity>>, string,
+            IQueryable<TEntity>>)DmlMarkers.DeleteJoined<TSource, TEntity>).Method;
+        return query.Provider.CreateQuery<TEntity>(Expression.Call(method, query.Expression,
+            Expression.Quote(target), Identity()));
+    }
+
+    private static IQueryable<TResult> JoinedDmlQuery<TSource, TEntity, TResult>(
+        IQueryable<TSource> query, Expression<Func<TSource, TEntity>> target,
+        Expression<Func<UpdateSetters<TSource, TEntity>, UpdateSetters<TSource, TEntity>>> setters,
+        Func<IQueryable<TSource>, Expression<Func<TSource, TEntity>>,
+            Expression<Func<UpdateSetters<TSource, TEntity>, UpdateSetters<TSource, TEntity>>>,
+            string, IQueryable<TResult>> marker)
+    {
+        RequireEf(query);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(setters);
+        return query.Provider.CreateQuery<TResult>(Expression.Call(marker.Method, query.Expression,
+            Expression.Quote(target), Expression.Quote(setters), Identity()));
+    }
+
     /// <summary>Inserts projected values into a mapped target and returns inserted rows.</summary>
     public static IQueryable<TEntity> AsReturningInsert<TSource, TEntity>(
         this IQueryable<TSource> query,

@@ -13,6 +13,7 @@ internal sealed class DmlReturningExpression(
     internal string? Schema { get; } = schema;
     internal SelectExpression Source { get; } = source;
     internal IReadOnlyList<DmlProjection> Returning { get; } = returning;
+    internal IReadOnlyList<DmlProjection> Keys => Returning.Where(p => p.Role == DmlValueRole.Key).ToArray();
 }
 
 internal sealed record DmlProjection(string Column, string Alias, DmlValueRole Role, SqlExpression Value);
@@ -53,10 +54,12 @@ internal static class DmlSqlPlan
 
         if (operation != nameof(DmlMarkers.Insert))
         {
-            if (body.Tables is not [TableExpression target] || target.Name != table || target.Schema != schema
-                || body.IsDistinct || body.GroupBy.Count != 0 || body.Having is not null
+            if (body.IsDistinct || body.GroupBy.Count != 0 || body.Having is not null
                 || body.Limit is not null || body.Offset is not null || body.Orderings.Count != 0)
-                throw new NotSupportedException("UPDATE/DELETE RETURNING currently requires a single target table and WHERE predicate.");
+                throw new NotSupportedException("UPDATE/DELETE RETURNING does not support grouping, DISTINCT, ordering or pagination.");
+            var keys = returning.Where(p => p.Role == DmlValueRole.Key).ToArray();
+            if (keys.Length == 0 || keys.Any(k => k.Value is not ColumnExpression))
+                throw new NotSupportedException("UPDATE/DELETE must select an existing entity with mapped key columns.");
         }
         if (operation == nameof(DmlMarkers.Insert) && body.IsDistinct)
             throw new NotSupportedException("DISTINCT must be applied to the INSERT source before projecting values.");

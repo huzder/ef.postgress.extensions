@@ -129,7 +129,16 @@ public sealed class PostgresQuerySqlGenerator(
         }
         else
         {
-            alias = source.Tables.Single().Alias!;
+            var keys = dml.Keys;
+            var targetAlias = ((ColumnExpression)keys[0].Value).TableAlias;
+            // Flatten inner/cross joins: preserve native target-row evaluation.
+            var tables = source.Tables.Select(t => t is JoinExpressionBase join ? join.Table : t).ToArray();
+            var targetTable = tables.OfType<TableExpression>().SingleOrDefault(t =>
+                t.Alias == targetAlias && t.Name == dml.Table && t.Schema == dml.Schema);
+            var direct = targetTable is not null
+                && keys.All(k => k.Value is ColumnExpression c && c.TableAlias == targetAlias && c.Name == k.Column)
+                && source.Tables.Skip(1).All(t => t is InnerJoinExpression or CrossJoinExpression);
+            alias = direct ? targetAlias : "__ef_target";
             Sql.Append(delete ? "DELETE FROM " : "UPDATE ").Append(target)
                 .Append(" AS ").Append(helper.DelimitIdentifier(alias));
             if (!delete)
@@ -140,13 +149,55 @@ public sealed class PostgresQuerySqlGenerator(
                 {
                     if (i > 0) Sql.Append(", ");
                     Sql.Append(helper.DelimitIdentifier(setters[i].Column)).Append(" = ");
-                    Visit(setters[i].Value);
+                    if (direct)
+                        Visit(setters[i].Value);
+                    else
+                        Sql.Append(helper.DelimitIdentifier("__ef_source")).Append(".")
+                            .Append(helper.DelimitIdentifier(setters[i].Alias));
                 }
             }
-            if (source.Predicate is not null)
+
+            if (direct)
             {
-                Sql.AppendLine().Append("WHERE ");
-                Visit(source.Predicate);
+                var others = tables.Where(t => !ReferenceEquals(t, targetTable)).ToArray();
+                if (others.Length > 0)
+                {
+                    Sql.AppendLine().Append(delete ? "USING " : "FROM ");
+                    for (var i = 0; i < others.Length; i++)
+                    {
+                        if (i > 0) Sql.Append(", ");
+                        Visit(others[i]);
+                    }
+                }
+                var predicates = source.Tables.OfType<InnerJoinExpression>().Select(t => t.JoinPredicate).ToList();
+                if (source.Predicate is not null) predicates.Add(source.Predicate);
+                for (var i = 0; i < predicates.Count; i++)
+                {
+                    if (i == 0) Sql.AppendLine().Append("WHERE ");
+                    else Sql.Append(" AND ");
+                    Sql.Append("(");
+                    Visit(predicates[i]);
+                    Sql.Append(")");
+                }
+            }
+            else
+            {
+                // Preserve outer joins or derived sources in a keyed SELECT.
+                var input = source.Update(source.Tables, source.Predicate, source.GroupBy, source.Having,
+                    dml.Returning.Where(p => p.Role is DmlValueRole.Key or DmlValueRole.Assignment)
+                        .Select(p => new ProjectionExpression(p.Value, p.Alias)).ToArray(),
+                    source.Orderings, source.Offset, source.Limit);
+                Sql.AppendLine().Append(delete ? "USING (" : "FROM (").AppendLine();
+                using (Sql.Indent()) Visit(input);
+                Sql.AppendLine().Append(") AS ").Append(helper.DelimitIdentifier("__ef_source"));
+                for (var i = 0; i < keys.Count; i++)
+                {
+                    if (i == 0) Sql.AppendLine().Append("WHERE ");
+                    else Sql.Append(" AND ");
+                    Sql.Append(helper.DelimitIdentifier(alias)).Append(".").Append(helper.DelimitIdentifier(keys[i].Column))
+                        .Append(" = ").Append(helper.DelimitIdentifier("__ef_source")).Append(".")
+                        .Append(helper.DelimitIdentifier(keys[i].Alias));
+                }
             }
         }
 
