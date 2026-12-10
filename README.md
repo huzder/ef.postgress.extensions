@@ -248,7 +248,7 @@ indexing on NuGet.org are asynchronous.
    - Environment: `production`.
    - Package pattern: `EF.PostgresExtensions`
    - Scopes: allow creating the package and publishing new versions.
-2. The publishing job uses the public NuGet.org username `Alexander.korenchikov` and the GitHub environment `production`. No username secret is required.
+2. Configure a GitHub Actions secret named `NUGET_USER` with the NuGet.org username of the trusted publisher. The publishing job uses the `production` environment. No account identifiers or API keys should be committed.
 3. Make sure the NuGet account owns the package ID, or that it is available
    for initial publication.
 
