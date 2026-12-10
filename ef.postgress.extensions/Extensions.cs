@@ -35,25 +35,25 @@ public static class Extensions
     public static T ForUpdate<T>(this T row)
         => throw QueryableBuilderExecution.NotSupported();
 
-    public static TableExpressionConsumerQueryable<T> AsForUpdate<T>(this IQueryable<T> query)
+    public static SourceModifiedQueryable<T> AsForUpdate<T>(this IQueryable<T> query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var method = ((Func<IQueryable<T>, TableExpressionConsumerQueryable<T>>)AsForUpdate<T>).Method;
+        var method = ((Func<IQueryable<T>, SourceModifiedQueryable<T>>)AsForUpdate<T>).Method;
         return new(Expression.Call(method, query.Expression));
     }
 
-    public static TableExpressionConsumerQueryable<ReturningUpdate<T>> AsReturningUpdate<T>(
+    public static SourceModifiedQueryable<ReturningUpdate<T>> AsReturningUpdate<T>(
         this IQueryable<T> query,
         Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(setters);
         var method = ((Func<IQueryable<T>, Expression<Func<UpdateSetters<T>, UpdateSetters<T>>>,
-            TableExpressionConsumerQueryable<ReturningUpdate<T>>>)AsReturningUpdate<T>).Method;
+            SourceModifiedQueryable<ReturningUpdate<T>>>)AsReturningUpdate<T>).Method;
         return new(Expression.Call(method, query.Expression, Expression.Quote(setters)));
     }
 
-    public static TableExpressionConsumerQueryable<TEntity> AsReturningInsert<TSource, TEntity>(
+    public static SourceModifiedQueryable<TEntity> AsReturningInsert<TSource, TEntity>(
         this IQueryable<TSource> query,
         IQueryable<TEntity> target,
         Expression<Func<TSource, TEntity>> values)
@@ -62,7 +62,13 @@ public static class Extensions
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(values);
         var method = ((Func<IQueryable<TSource>, IQueryable<TEntity>, Expression<Func<TSource, TEntity>>,
-            TableExpressionConsumerQueryable<TEntity>>)AsReturningInsert<TSource, TEntity>).Method;
+            SourceModifiedQueryable<TEntity>>)AsReturningInsert<TSource, TEntity>).Method;
         return new(Expression.Call(method, query.Expression, target.Expression, Expression.Quote(values)));
+    }
+}
+public class SourceModifiedQueryable<T> : QueryableBuilder<T>
+{
+    internal SourceModifiedQueryable(Expression expression) : base(expression)
+    {
     }
 }
