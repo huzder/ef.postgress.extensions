@@ -31,33 +31,12 @@ public class CompositionTests
     }
 
     [Fact]
-    public void Update_Returning_Opens_Source_Scope()
+    public void Returning_Requires_Ef_Provider()
     {
-        var update = rows.AsReturningUpdate(set => set
-            .Set(row => row.State, row => !row.State)
-            .Set(row => row.Id, row => row.Id + 1));
-
-        Assert.IsType<SourceModifiedQueryable<ReturningUpdate<Row>>>(update);
-        var call = Call(update.Expression, nameof(Extensions.AsReturningUpdate));
-        var setter = Call(Unquote(call.Arguments[1]).Body, nameof(UpdateSetters<Row>.Set));
-        Call(setter.Object!, nameof(UpdateSetters<Row>.Set));
-
-        var projected = update.Select(result => result.Updated.Id);
-        Assert.IsType<QueryableBuilder<int>>(projected);
-        Assert.Same(update.Expression, Call(projected.Expression, nameof(Queryable.Select)).Arguments[0]);
-
-
-    }
-
-    [Fact]
-    public void Insert_Returning_Preserves_Source_Target_And_Projection()
-    {
-        var insert = ids.AsReturningInsert(rows, id => new Row { Id = id, State = true });
-        Assert.IsType<SourceModifiedQueryable<Row>>(insert);
-        var call = Call(insert.Expression, nameof(Extensions.AsReturningInsert));
-        Assert.Same(ids.Expression, call.Arguments[0]);
-        Assert.Same(rows.Expression, call.Arguments[1]);
-        Assert.IsAssignableFrom<MemberInitExpression>(Unquote(call.Arguments[2]).Body);
+        Assert.Throws<NotSupportedException>(() => rows.AsReturningUpdate(set => set.Set(r => r.State, r => !r.State)));
+        Assert.Throws<NotSupportedException>(() => rows.AsReturningUpdateNew(set => set.Set(r => r.State, r => !r.State)));
+        Assert.Throws<NotSupportedException>(() => rows.AsReturningDelete());
+        Assert.Throws<NotSupportedException>(() => ids.AsReturningInsert(rows, id => new Row { Id = id, State = true }));
     }
 
     [Fact]

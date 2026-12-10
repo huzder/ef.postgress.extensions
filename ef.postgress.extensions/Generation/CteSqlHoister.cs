@@ -35,12 +35,18 @@ internal sealed class CteSqlHoister : ExpressionVisitor
         if (!definitions.TryGetValue(name, out var existing))
         {
             ValidateUncorrelated(body);
-            var definition = new CteDefinitionExpression(name, body);
+            var statement = body.FindAnnotation(DmlLowering.OperationAnnotation)?.Value is string operation
+                ? (Expression)DmlSqlPlan.Build(body, operation) : body;
+            var definition = new CteDefinitionExpression(name, statement);
             definitions.Add(name, definition);
             ordered.Add(definition);
         }
-        else if (existing.Source is SelectExpression first
-                 && !first.Projection.Select(p => p.Alias).SequenceEqual(body.Projection.Select(p => p.Alias)))
+        else if (!(existing.Source switch
+        {
+            SelectExpression first => first.Projection.Select(p => p.Alias),
+            DmlReturningExpression dml => dml.Returning.Select(p => p.Alias),
+            _ => throw new InvalidOperationException("Unknown CTE definition.")
+        }).SequenceEqual(body.Projection.Select(p => p.Alias)))
         {
             throw new NotSupportedException("Repeated CTE references must have the same projection.");
         }

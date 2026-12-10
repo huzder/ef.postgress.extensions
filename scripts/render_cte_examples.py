@@ -17,6 +17,13 @@ CASES = {
     "parameters": ("Parameters and query cache", "Reuse one expression with three parameter values, including an empty result."),
     "earlier": ("Reachable definitions only", "Unused LINQ expressions are not emitted into WITH."),
 }
+CASES.update({
+    "update": ("UPDATE returning old and new", "PostgreSQL 18 row images, multiple SET expressions, server-side parameterization."),
+    "update-new": ("UPDATE returning new", "Reuse a single mutation result in a join."),
+    "delete": ("DELETE returning", "Materialize deleted rows."),
+    "insert": ("INSERT SELECT returning", "Insert from a CTE and materialize inserted rows."),
+    "insert-default": ("INSERT returning database defaults", "Omit columns and return the actual database-generated values."),
+})
 MAJORS = (9, 10, 11)
 SOURCE = "ef.postgress.extensions.Tests/EndToEnd/CteDocumentationTests.cs"
 BASE = "https://github.com/huzder/ef.postgress.extensions"
@@ -78,7 +85,7 @@ pre{margin:0 0 10px;background:var(--code);padding:14px;border-radius:6px;overfl
                 parts.append(f'<details><summary>Original server log</summary><pre><code>{esc(log)}</code></pre></details>')
             parts.append('</details>')
         parts.append('</div></div></section>')
-    parts.append('<aside><h2>Scope</h2><p>Nonrecursive CTE definitions and SELECT consumers are covered. Recursive CTEs, correlated CTEs, locking and data-modifying CTEs are not yet supported by the LINQ translator.</p><p>Scenario inspiration: <a href="https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql">Microsoft Learn: common table expressions</a>. PostgreSQL logs are captured from the disposable E2E database, with synthetic data only.</p></aside></main></body></html>')
+    parts.append('<aside><h2>Scope</h2><p>Nonrecursive CTE definitions, SELECT consumers and single-table INSERT/UPDATE/DELETE RETURNING are covered. OLD/NEW requires PostgreSQL 18. Recursive and correlated CTEs, locking and complex mutation sources are not yet supported.</p><p>Scenario inspiration: <a href="https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql">Microsoft Learn: common table expressions</a>. PostgreSQL logs are captured from the disposable E2E database, with synthetic data only.</p></aside></main></body></html>')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(parts), encoding="utf-8")
 

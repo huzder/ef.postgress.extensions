@@ -36,6 +36,7 @@ public sealed class PostgresQuerySqlGenerator(
         CteReferenceExpression reference => VisitReference(reference),
         ForUpdateExpression locked => VisitForUpdate(locked),
         UpdateReturningExpression update => VisitUpdateReturning(update),
+        DmlReturningExpression dml => VisitDmlReturning(dml),
         _ => base.VisitExtension(expression)
     };
 
@@ -95,5 +96,71 @@ public sealed class PostgresQuerySqlGenerator(
         }
 
         return update;
+    }
+
+    private Expression VisitDmlReturning(DmlReturningExpression dml)
+    {
+        var source = dml.Source;
+        var helper = Dependencies.SqlGenerationHelper;
+        var operation = dml.Operation;
+        var insert = operation == nameof(DmlMarkers.Insert);
+        var delete = operation == nameof(DmlMarkers.Delete);
+        var both = operation == nameof(DmlMarkers.Update);
+        if (both && postgresVersion.Major < 18)
+            throw new NotSupportedException("UPDATE returning OLD/NEW requires PostgreSQL 18+. Configure SetPostgresVersion(18, 0).");
+
+        var target = helper.DelimitIdentifier(dml.Table, dml.Schema);
+        string alias;
+        if (insert)
+        {
+            alias = "__ef_inserted";
+            var values = dml.Returning.Where(p => p.Role == DmlValueRole.InsertValue).ToArray();
+            Sql.Append("INSERT INTO ").Append(target).Append(" AS ").Append(helper.DelimitIdentifier(alias)).Append(" (");
+            for (var i = 0; i < values.Length; i++)
+            {
+                if (i > 0) Sql.Append(", ");
+                Sql.Append(helper.DelimitIdentifier(values[i].Column));
+            }
+            Sql.AppendLine(")");
+            var input = source.Update(source.Tables, source.Predicate, source.GroupBy, source.Having,
+                values.Select(p => new ProjectionExpression(p.Value, p.Column)).ToArray(),
+                source.Orderings, source.Offset, source.Limit);
+            Visit(input);
+        }
+        else
+        {
+            alias = source.Tables.Single().Alias!;
+            Sql.Append(delete ? "DELETE FROM " : "UPDATE ").Append(target)
+                .Append(" AS ").Append(helper.DelimitIdentifier(alias));
+            if (!delete)
+            {
+                Sql.AppendLine().Append("SET ");
+                var setters = dml.Returning.Where(p => p.Role == DmlValueRole.Assignment).ToArray();
+                for (var i = 0; i < setters.Length; i++)
+                {
+                    if (i > 0) Sql.Append(", ");
+                    Sql.Append(helper.DelimitIdentifier(setters[i].Column)).Append(" = ");
+                    Visit(setters[i].Value);
+                }
+            }
+            if (source.Predicate is not null)
+            {
+                Sql.AppendLine().Append("WHERE ");
+                Visit(source.Predicate);
+            }
+        }
+
+        Sql.AppendLine().Append("RETURNING ");
+        if (both)
+            Sql.Append("WITH (OLD AS __ef_old, NEW AS __ef_new) ");
+        for (var i = 0; i < dml.Returning.Count; i++)
+        {
+            if (i > 0) Sql.Append(", ");
+            var p = dml.Returning[i];
+            var image = both ? p.Role == DmlValueRole.Previous ? "__ef_old" : "__ef_new" : alias;
+            Sql.Append(helper.DelimitIdentifier(image)).Append(".")
+                .Append(helper.DelimitIdentifier(p.Column)).Append(" AS ").Append(helper.DelimitIdentifier(p.Alias));
+        }
+        return dml;
     }
 }

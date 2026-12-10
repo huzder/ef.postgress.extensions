@@ -29,22 +29,52 @@ repeated structurally identical marker expressions reuse a definition. Only mark
 Independent but structurally identical definitions are also shared; volatile
 expressions requiring independent evaluation are not a supported contract.
 
-Nonrecursive uncorrelated SELECT CTEs are supported. DML, row locking,
+Nonrecursive uncorrelated SELECT and data-modifying CTEs are supported. Row locking,
 recursive CTEs, split queries with shared scope, and automatic NativeAOT query
 precompilation are not part of the CTE contract. Prepared commands are supported
 through the separate build-host preparation API. The preview API replaces
 ToCte/Consume/ToCteCommand with AsCte and standard EF operators.
 
-## Source modifications (draft)
+## INSERT / UPDATE / DELETE RETURNING
 
 ```csharp
-var locked = db.Messages.Where(m => m.State == 0).AsForUpdate();
 var updated = db.Messages.Where(m => m.State == 0)
-    .AsReturningUpdate(set => set.Set(m => m.State, m => 1));
+    .AsReturningUpdate(set => set.Set(m => m.State, m => m.State + 1));
+
+var changes = await updated.Select(x => new { x.Prev.State, Updated = x.Updated.State }).ToListAsync();
+
+var deleted = await db.Messages.Where(m => m.State == 2)
+    .AsReturningDelete().ToListAsync();
+
+var inserted = await db.Messages.Where(m => m.Id < 10).AsCte()
+    .AsReturningInsert(db.Messages, m => new Message { Id = m.Id + 100, Text = m.Text })
+    .ToListAsync();
 ```
 
-Source modification facades and SQL AST nodes remain independent drafts; they
-are not wired into EF execution yet.
+Each operation is an IQueryable and automatically becomes a data-modifying
+CTE when executed. Subsequent LINQ operators compose over the actual RETURNING
+rows. No separate command executor. Update setters are expressions, and SQL
+uses the target row's current values rather than a client-side calculation.
+INSERT emits INSERT SELECT and leaves omitted columns to database defaults.
+The returned objects are detached row images, not tracked entities.
+PostgreSQL 18+ with `UseNpgsql(cs, pg => pg.SetPostgresVersion(18, 0))` is required
+for both UPDATE row images; use `AsReturningUpdateNew` for only the new image
+on earlier PostgreSQL versions. DELETE returns the deleted row.
+
+Current limits: single-table scalar entities with public parameterless
+constructors and writable mapped properties, no value converters or
+navigations. UPDATE/DELETE require a single target table and WHERE; joins,
+ordering, pagination and key changes are rejected. INSERT requires a DbSet
+target and explicit member initializer. No upsert or DEFAULT VALUES-only
+insert. A RETURNING query is a mutation on enumeration, not a repeatable read.
+Reusing one operation instance in the same statement shares its CTE; separate
+operation instances are distinct (their identities also distinguish EF cache
+keys). Do not modify the same physical row in multiple CTEs in a statement.
+PostgreSQL data-modifying CTEs execute with a shared snapshot; use their
+RETURNING rows, not a fresh target-table read, to communicate changes.
+No split-query or nested collection materialization contract.
+
+`AsForUpdate` remains an independent draft.
 
 ## Build
 
@@ -284,4 +314,4 @@ Documentation-only test changes regenerate CI artifacts but do not by themselves
 trigger a new library release unless package configuration changes.
 
 Inspired by [Microsoft Learn — CTE examples](https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql).
-Recursive CTEs and DML are intentionally omitted until LINQ translation supports them.
+Recursive CTEs and locking are intentionally omitted until LINQ translation supports them.

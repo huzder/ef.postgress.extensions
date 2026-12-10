@@ -63,6 +63,8 @@ internal sealed class PostgresExtensionsOptionsExtension : IDbContextOptionsExte
     {
         Replace<IQueryTranslationPreprocessorFactory, RelationalQueryTranslationPreprocessorFactory, CtePreprocessorFactory>(
             services, ServiceLifetime.Scoped);
+        Replace<IRelationalSqlTranslatingExpressionVisitorFactory, NpgsqlSqlTranslatingExpressionVisitorFactory, DmlSqlTranslatingVisitorFactory>(
+            services, ServiceLifetime.Scoped);
         Replace<IQuerySqlGeneratorFactory, NpgsqlQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>(
             services, ServiceLifetime.Singleton);
         Replace<IQueryableMethodTranslatingExpressionVisitorFactory, NpgsqlQueryableMethodTranslatingExpressionVisitorFactory, CteTranslatingVisitorFactory>(

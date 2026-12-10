@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
@@ -24,16 +25,17 @@ public sealed class CtePreprocessorFactory(
         : RelationalQueryTranslationPreprocessor(dependencies, relationalDependencies, context)
     {
         public override Expression Process(Expression query)
-            => base.Process(new NameDefinitions().Visit(query)!);
+            => base.Process(new NameDefinitions(context.Model).Visit(query)!);
     }
 
-    private sealed class NameDefinitions : ExpressionVisitor
+    private sealed class NameDefinitions(Microsoft.EntityFrameworkCore.Metadata.IModel model) : ExpressionVisitor
     {
         private readonly Dictionary<Expression, string> definitions = new(ExpressionEqualityComparer.Instance);
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            if (!Extensions.IsCteMarker(node))
+            var modification = DmlLowering.IsModification(node);
+            if (!modification && !Extensions.IsCteMarker(node))
                 return base.VisitMethodCall(node);
 
             var source = Visit(node.Arguments[0])!;
@@ -41,6 +43,13 @@ public sealed class CtePreprocessorFactory(
             {
                 name = $"__ef_cte_{definitions.Count}";
                 definitions.Add(node, name);
+            }
+            if (modification)
+            {
+                var lowered = DmlLowering.Lower(node, model, source);
+                return Expression.Call(DmlMarkers.NamedMethod.MakeGenericMethod(node.Type.GetGenericArguments()),
+                    lowered.Query, Expression.Constant(name), Expression.Constant(lowered.Operation),
+                    Expression.Constant(lowered.Entity));
             }
             var method = CteMarker.Method.MakeGenericMethod(node.Method.GetGenericArguments());
             return Expression.Call(method, source, Expression.Constant(name));
@@ -86,7 +95,9 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
 
     protected override Expression VisitMethodCall(MethodCallExpression node)
     {
-        if (!node.Method.IsGenericMethod || node.Method.GetGenericMethodDefinition() != CteMarker.Method)
+        var method = node.Method.IsGenericMethod ? node.Method.GetGenericMethodDefinition() : node.Method;
+        var modification = method == DmlMarkers.NamedMethod;
+        if (!modification && method != CteMarker.Method)
             return base.VisitMethodCall(node);
 
         if (node.Arguments[1] is not ConstantExpression { Value: string name })
@@ -102,6 +113,15 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
         var inner = (SelectExpression)select.Tables.Single();
         var annotations = inner.GetAnnotations().ToDictionary(a => a.Name, StringComparer.Ordinal);
         annotations[AnnotationName] = new Annotation(AnnotationName, name);
+        if (modification)
+        {
+            var operation = (string)((ConstantExpression)node.Arguments[2]).Value!;
+            var entity = compilation.Model.FindEntityType((string)((ConstantExpression)node.Arguments[3]).Value!)!;
+            annotations[DmlLowering.OperationAnnotation] = new Annotation(DmlLowering.OperationAnnotation, operation);
+            annotations[DmlLowering.TableAnnotation] = new Annotation(DmlLowering.TableAnnotation, entity.GetTableName());
+            if (entity.GetSchema() is string schema)
+                annotations[DmlLowering.SchemaAnnotation] = new Annotation(DmlLowering.SchemaAnnotation, schema);
+        }
         var marked = new SelectExpression(inner.Alias, inner.Tables.ToList(), inner.Predicate,
             inner.GroupBy.ToList(), inner.Having, inner.Projection.ToList(), inner.IsDistinct,
             inner.Orderings.ToList(), inner.Offset, inner.Limit, inner.Tags.ToHashSet(),
@@ -152,7 +172,21 @@ public sealed class CtePostprocessorFactory(
     private sealed class Pruner : NpgsqlSqlTreePruner
     {
         protected override SelectExpression PruneSelect(SelectExpression select, bool preserveProjection)
-            => base.PruneSelect(select, preserveProjection
+        {
+            if (select.FindAnnotation(DmlLowering.OperationAnnotation) is not null)
+            {
+                // Pushdown may add internal identifier columns which aren't
+                // part of the returned image. Keep every marker, plus any
+                // actually referenced projection (unsupported extras fail closed).
+                var referenced = select.Alias is string alias
+                    ? ReferencedColumnMap.GetValueOrDefault(alias) : null;
+                var projection = select.Projection.Where(p => DmlSqlPlan.TryRead(p, out _)
+                    || referenced?.Contains(p.Alias) == true).ToArray();
+                select = select.Update(select.Tables, select.Predicate, select.GroupBy, select.Having,
+                    projection, select.Orderings, select.Offset, select.Limit);
+            }
+            return base.PruneSelect(select, preserveProjection
                 || select.FindAnnotation(CteTranslatingVisitor.AnnotationName) is not null);
+        }
     }
 }

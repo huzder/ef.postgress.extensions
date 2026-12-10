@@ -150,6 +150,99 @@ public sealed class CteDocumentationTests
         await CaptureAsync(db, "earlier", 1);
     }
 
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Update_returning_both_images()
+    {
+        await using var db = await OpenAsync("update");
+        // snippet: update
+        var delta = 10;
+        var updated = db.Messages.Where(m => m.Id <= 2)
+            .AsReturningUpdate(set => set
+                .Set(m => m.State, m => m.State + delta)
+                .Set(m => m.Text, m => m.Text + "!"));
+
+        var rows = await updated.OrderBy(m => m.Updated.Id)
+            .Select(m => new { m.Updated.Id, Before = m.Prev.State, After = m.Updated.State, m.Updated.Text })
+            .ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { (1, 0, 10, "one!"), (2, 0, 10, "two!") },
+            rows.Select(r => (r.Id, r.Before, r.After, r.Text)));
+        await CaptureAsync(db, "update", 1);
+        Assert.Equal(2, await db.Messages.CountAsync(m => m.State == 10));
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Update_returning_new_and_reuse()
+    {
+        await using var db = await OpenAsync("update-new");
+        // snippet: update-new
+        var updated = db.Messages.Where(m => m.Id == 3)
+            .AsReturningUpdateNew(set => set.Set(m => m.State, m => m.State + 1));
+
+        var query = from a in updated
+                    join b in updated on a.Id equals b.Id
+                    select new { a.Id, a.State, b.Text };
+        var rows = await query.ToListAsync();
+        // end-snippet
+        Assert.Equal((3, 2, "three"), rows.Select(r => (r.Id, r.State, r.Text)).Single());
+        await CaptureAsync(db, "update-new", 1);
+        Assert.Equal(2, await db.Messages.Where(m => m.Id == 3).Select(m => m.State).SingleAsync());
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Delete_returning()
+    {
+        await using var db = await OpenAsync("delete");
+        // snippet: delete
+        var deleted = db.Messages.Where(m => m.State == 0 && m.Id > 2)
+            .AsReturningDelete();
+        var rows = await deleted.OrderBy(m => m.Id).ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { 4, 5 }, rows.Select(r => r.Id));
+        await CaptureAsync(db, "delete", 1);
+        Assert.Equal(3, await db.Messages.CountAsync());
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Insert_select_returning()
+    {
+        await using var db = await OpenAsync("insert");
+        // snippet: insert
+        var source = db.Messages.Where(m => m.Id <= 2).AsCte();
+        var offset = 100;
+        var inserted = source.AsReturningInsert(db.Messages, m => new Message
+        {
+            Id = m.Id + offset,
+            State = m.State + 1,
+            Text = m.Text + " copy"
+        });
+
+        var rows = await inserted.OrderBy(m => m.Id).ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { (101, 1, "one copy"), (102, 1, "two copy") },
+            rows.Select(r => (r.Id, r.State, r.Text)));
+        await CaptureAsync(db, "insert", 1);
+        Assert.Equal(7, await db.Messages.CountAsync());
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Insert_returns_database_defaults()
+    {
+        await using var db = await OpenAsync("insert-default");
+        // snippet: insert-default
+        var inserted = db.Messages.Where(m => m.Id == 1)
+            .AsReturningInsert(db.Messages, m => new Message { Id = m.Id + 200 });
+        var rows = await inserted.ToListAsync();
+        // end-snippet
+        Assert.Equal((201, 42, "default"), rows.Select(r => (r.Id, r.State, r.Text)).Single());
+        await CaptureAsync(db, "insert-default", 1);
+    }
+
     private static string? OutputDirectory => Environment.GetEnvironmentVariable("POSTGRES_CTE_DOCS_DIRECTORY");
 
     private static async Task<ExampleContext> OpenAsync(string id)
@@ -161,13 +254,13 @@ public sealed class CteDocumentationTests
             ApplicationName = $"cte-docs-{id}-{Guid.NewGuid():N}"
         };
         var db = new ExampleContext(new DbContextOptionsBuilder<ExampleContext>()
-            .UseNpgsql(cs.ConnectionString).UsePostgresExtensions().Options);
+            .UseNpgsql(cs.ConnectionString, pg => pg.SetPostgresVersion(18, 0)).UsePostgresExtensions().Options);
         try
         {
             await db.Database.OpenConnectionAsync();
             await db.Database.ExecuteSqlRawAsync("""
                 CREATE TEMP TABLE cte_docs_messages (
-                    id integer PRIMARY KEY, state integer NOT NULL, text text NOT NULL
+                    id integer PRIMARY KEY, state integer NOT NULL DEFAULT 42, text text NOT NULL DEFAULT 'default'
                 );
                 INSERT INTO cte_docs_messages VALUES
                     (1, 0, 'one'), (2, 0, 'two'), (3, 1, 'three'), (4, 0, 'four'), (5, 0, 'five');
@@ -237,6 +330,10 @@ public sealed class CteDocumentationTests
                 Assert.Equal(expectedExecutions, entries.Count);
                 if (id is "reuse" or "earlier")
                     Assert.All(entries, entry => Assert.DoesNotContain("__ef_cte_1 AS (", entry.Sql));
+                if (id == "update-new")
+                    Assert.All(entries, entry => Assert.Equal(1, Regex.Matches(entry.Sql, @"\bUPDATE\s", RegexOptions.IgnoreCase).Count));
+                if (id.StartsWith("update", StringComparison.Ordinal) || id.StartsWith("insert", StringComparison.Ordinal) || id == "delete")
+                    Assert.All(entries, entry => Assert.Contains("RETURNING ", entry.Sql));
                 if (id == "parameters")
                 {
                     Assert.All(entries, entry => Assert.Contains("$1", entry.Sql));

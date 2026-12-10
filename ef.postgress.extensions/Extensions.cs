@@ -32,27 +32,62 @@ public static partial class Extensions
         return new(Expression.Call(method, query.Expression));
     }
 
-    public static SourceModifiedQueryable<ReturningUpdate<T>> AsReturningUpdate<T>(
+    /// <summary>Updates matching rows and returns both row images (PostgreSQL 18+).</summary>
+    public static IQueryable<ReturningUpdate<T>> AsReturningUpdate<T>(
         this IQueryable<T> query,
         Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters)
+        => DmlQuery(query, setters, DmlMarkers.Update<T>);
+
+    /// <summary>Updates matching rows and returns the updated image.</summary>
+    public static IQueryable<T> AsReturningUpdateNew<T>(
+        this IQueryable<T> query,
+        Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters)
+        => DmlQuery(query, setters, DmlMarkers.UpdateNew<T>);
+
+    /// <summary>Deletes matching rows and returns the deleted image.</summary>
+    public static IQueryable<T> AsReturningDelete<T>(this IQueryable<T> query)
     {
-        ArgumentNullException.ThrowIfNull(query);
-        ArgumentNullException.ThrowIfNull(setters);
-        var method = ((Func<IQueryable<T>, Expression<Func<UpdateSetters<T>, UpdateSetters<T>>>,
-            SourceModifiedQueryable<ReturningUpdate<T>>>)AsReturningUpdate<T>).Method;
-        return new(Expression.Call(method, query.Expression, Expression.Quote(setters)));
+        RequireEf(query);
+        var method = ((Func<IQueryable<T>, string, IQueryable<T>>)DmlMarkers.Delete<T>).Method;
+        return query.Provider.CreateQuery<T>(Expression.Call(method, query.Expression, Identity()));
     }
 
-    public static SourceModifiedQueryable<TEntity> AsReturningInsert<TSource, TEntity>(
+    /// <summary>Inserts projected values into a mapped target and returns inserted rows.</summary>
+    public static IQueryable<TEntity> AsReturningInsert<TSource, TEntity>(
         this IQueryable<TSource> query,
         IQueryable<TEntity> target,
         Expression<Func<TSource, TEntity>> values)
     {
-        ArgumentNullException.ThrowIfNull(query);
-        ArgumentNullException.ThrowIfNull(target);
+        RequireEf(query);
+        RequireEf(target);
         ArgumentNullException.ThrowIfNull(values);
+        if (!ReferenceEquals(query.Provider, target.Provider))
+            throw new ArgumentException("INSERT source and target must belong to the same EF context.");
         var method = ((Func<IQueryable<TSource>, IQueryable<TEntity>, Expression<Func<TSource, TEntity>>,
-            SourceModifiedQueryable<TEntity>>)AsReturningInsert<TSource, TEntity>).Method;
-        return new(Expression.Call(method, query.Expression, target.Expression, Expression.Quote(values)));
+            string, IQueryable<TEntity>>)DmlMarkers.Insert<TSource, TEntity>).Method;
+        return query.Provider.CreateQuery<TEntity>(Expression.Call(method, query.Expression,
+            target.Expression, Expression.Quote(values), Identity()));
     }
+
+    private static IQueryable<TResult> DmlQuery<T, TResult>(IQueryable<T> query,
+        Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters,
+        Func<IQueryable<T>, Expression<Func<UpdateSetters<T>, UpdateSetters<T>>>, string,
+            IQueryable<TResult>> marker)
+    {
+        RequireEf(query);
+        ArgumentNullException.ThrowIfNull(setters);
+        return query.Provider.CreateQuery<TResult>(
+            Expression.Call(marker.Method, query.Expression, Expression.Quote(setters), Identity()));
+    }
+
+    private static void RequireEf(IQueryable query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.Provider is not IAsyncQueryProvider)
+            throw new NotSupportedException("RETURNING requires an EF Core query provider.");
+    }
+
+    // Separate modification instances must never be merged by structural CTE
+    // deduplication. The same instance still shares a definition when reused.
+    private static ConstantExpression Identity() => Expression.Constant(Guid.NewGuid().ToString("N"));
 }
