@@ -49,7 +49,7 @@ internal sealed class CteCommandTranslator(DbContext context)
             // A reference must expose precisely the mapped columns of a single table.
             // Never reapply global filters to a previously defined CTE.
             if (entity.BaseType is not null || entity.GetDerivedTypes().Any()
-                || entity.GetQueryFilter() is not null || entity.GetNavigations().Any(n => n.TargetEntityType.IsOwned())
+                || EfCompatibility.HasQueryFilters(entity) || entity.GetNavigations().Any(n => n.TargetEntityType.IsOwned())
                 || entity.GetTableName() is not string tableName
                 || context.Model.GetEntityTypes().Any(e => e.GetTableName() == name))
                 throw new NotSupportedException("CTEs require a single-table entity without inheritance, owned navigations or global filters.");

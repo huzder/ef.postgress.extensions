@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Query.Internal;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
@@ -11,6 +12,15 @@ namespace ef.postgress.extensions.Generation;
 // Keep version-specific EF API calls here, not in the CTE grammar or SQL generator.
 internal static class EfCompatibility
 {
+    internal static bool HasQueryFilters(IEntityType entity)
+    {
+#if EFCORE9
+        return entity.GetQueryFilter() is not null;
+#else
+        return entity.GetDeclaredQueryFilters().Count != 0;
+#endif
+    }
+
     internal static (Expression Source, Dictionary<string, object?> Values) ExtractParameters(
         DbContext context, Expression source, int index)
     {
