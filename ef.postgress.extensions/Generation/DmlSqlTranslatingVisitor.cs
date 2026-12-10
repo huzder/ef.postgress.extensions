@@ -20,13 +20,14 @@ public sealed class DmlSqlTranslatingVisitorFactory(RelationalSqlTranslatingExpr
     {
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            if (!node.Method.IsGenericMethod || node.Method.GetGenericMethodDefinition() != DmlMarkers.ValueMethod)
+            if (node.Method != DmlMarkers.ValueMethod)
                 return base.VisitMethodCall(node);
 
             if (node.Arguments[0] is not ConstantExpression { Value: string entityName }
                 || node.Arguments[1] is not ConstantExpression { Value: string propertyName }
                 || node.Arguments[2] is not ConstantExpression { Value: int role }
-                || Visit(node.Arguments[3]) is not SqlExpression value)
+                || node.Arguments[3] is not UnaryExpression { NodeType: ExpressionType.Convert, Type: var boxedType } boxed
+                || boxedType != typeof(object))
                 throw new NotSupportedException("RETURNING values must be SQL-translatable scalar expressions.");
 
             var entity = context.Model.FindEntityType(entityName)!;
@@ -34,6 +35,12 @@ public sealed class DmlSqlTranslatingVisitorFactory(RelationalSqlTranslatingExpr
             var mapping = property.GetRelationalTypeMapping();
             var column = property.GetColumnName(StoreObjectIdentifier.Table(entity.GetTableName()!, entity.GetSchema()))!;
             var factory = dependencies.SqlExpressionFactory;
+            // The untyped marker's boxing is expression metadata only.
+            // Default columns need a typed placeholder, not a constructed CLR default.
+            var value = (DmlValueRole)role == DmlValueRole.InsertDefault
+                ? factory.Constant(null, mapping)
+                : Visit(boxed.Operand) as SqlExpression
+                    ?? throw new NotSupportedException("RETURNING values must be SQL-translatable scalar expressions.");
             value = factory.ApplyTypeMapping(value, mapping)!;
             // A standard SQL function node keeps the value visible to all EF
             // optimizers and parameter processors. It is never emitted as a function.

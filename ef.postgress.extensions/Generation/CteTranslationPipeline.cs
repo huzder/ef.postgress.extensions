@@ -45,7 +45,7 @@ public sealed class CtePreprocessorFactory(
             if (RowLockMarker.TryGetRowMode(node, out _))
                 throw RowLockMarker.Untranslated();
 
-            var modification = DmlLowering.IsModification(node);
+            var modification = DmlLowering.TryGetBuilder(node, out var builder);
             if (!modification && !Extensions.IsCteMarker(node))
                 return base.VisitMethodCall(node);
 
@@ -56,13 +56,12 @@ public sealed class CtePreprocessorFactory(
                 definitions.Add(node, name);
             }
             if (modification)
-            {
-                var lowered = DmlLowering.Lower(node, model, source);
-                return Expression.Call(DmlMarkers.NamedMethod.MakeGenericMethod(node.Type.GetGenericArguments()),
-                    lowered.Query, Expression.Constant(name), Expression.Constant(lowered.Operation),
-                    Expression.Constant(lowered.Entity));
-            }
-            var method = CteMarker.Method.MakeGenericMethod(node.Method.GetGenericArguments());
+                return builder.Lower(node, model, source, name);
+
+            // Ordinary AsCte calls already carry the compiler-closed marker.
+            // The fallback is only for an AsCte call written inside a quoted lambda.
+            var method = CteMarker.IsMarker(node)
+                ? node.Method : CteMarker.Method.MakeGenericMethod(node.Method.GetGenericArguments());
             return Expression.Call(method, source, Expression.Constant(name));
         }
     }
@@ -75,7 +74,14 @@ internal static class CteMarker
 
     // Navigation expansion preserves unknown generic query operators with
     // one IQueryable input and non-lambda scalar arguments.
-    private static IQueryable<T> Named<T>(IQueryable<T> query, string name)
+    internal static bool IsMarker(MethodCallExpression call)
+        => call.Method.IsGenericMethod && call.Method.GetGenericMethodDefinition() == Method;
+
+    internal static MethodCallExpression Create<T>(Expression source)
+        => Expression.Call(((Func<IQueryable<T>, string, IQueryable<T>>)Named<T>).Method,
+            source, Expression.Constant(""));
+
+    private static IQueryable<T> Named<T>(IQueryable<T> query, [NotParameterized] string name)
         => throw new InvalidOperationException("An internal CTE marker must be translated by EF.");
 }
 

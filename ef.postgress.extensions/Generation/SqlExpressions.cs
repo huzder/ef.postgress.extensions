@@ -106,9 +106,11 @@ public sealed class CteReferenceExpression : TableExpressionBase
     protected override TableExpressionBase WithAnnotations(IReadOnlyDictionary<string, IAnnotation> annotations)
         => new CteReferenceExpression(Name, Alias!, annotations);
 
+    private static readonly Expression<Func<string, string, IReadOnlyDictionary<string, IAnnotation>, CteReferenceExpression>> QuoteTemplate =
+        (name, alias, annotations) => new CteReferenceExpression(name, alias, annotations);
+
     public override Expression Quote()
-        => Expression.New(typeof(CteReferenceExpression).GetConstructor(
-                [typeof(string), typeof(string), typeof(IReadOnlyDictionary<string, IAnnotation>)])!,
+        => Expression.New(((NewExpression)QuoteTemplate.Body).Constructor!,
             Expression.Constant(Name), Expression.Constant(Alias, typeof(string)),
             Expression.Constant(Annotations, typeof(IReadOnlyDictionary<string, IAnnotation>)));
 

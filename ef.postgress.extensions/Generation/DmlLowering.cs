@@ -6,32 +6,37 @@ using Microsoft.EntityFrameworkCore.Query;
 
 namespace ef.postgress.extensions.Generation;
 
-internal static class DmlLowering
+// The stateless, closed builder travels with the marker. It contains no
+// DbContext, captured lambda or query-specific values, so EF can safely cache it.
+internal abstract class DmlLowering
 {
     internal const string OperationAnnotation = "PostgresExtensions:DmlOperation";
     internal const string TableAnnotation = "PostgresExtensions:DmlTable";
     internal const string SchemaAnnotation = "PostgresExtensions:DmlSchema";
 
-    internal static bool IsModification(MethodCallExpression call)
-        => call.Method.DeclaringType == typeof(DmlMarkers)
-            && call.Method.Name is nameof(DmlMarkers.Update) or nameof(DmlMarkers.UpdateNew)
-                or nameof(DmlMarkers.Delete) or nameof(DmlMarkers.Insert)
-                or nameof(DmlMarkers.UpdateJoined) or nameof(DmlMarkers.UpdateNewJoined) or nameof(DmlMarkers.DeleteJoined);
-
-    internal static (Expression Query, string Operation, string Entity) Lower(
-        MethodCallExpression call, IModel model, Expression source)
+    internal static bool TryGetBuilder(MethodCallExpression call, out DmlLowering builder)
     {
-        var joined = call.Method.Name is nameof(DmlMarkers.UpdateJoined)
-            or nameof(DmlMarkers.UpdateNewJoined) or nameof(DmlMarkers.DeleteJoined);
-        var operation = call.Method.Name switch
+        if (call.Method.DeclaringType == typeof(DmlMarkers)
+            && call.Arguments.Count > 0
+            && call.Arguments[^1] is ConstantExpression { Value: DmlLowering typed })
         {
-            nameof(DmlMarkers.UpdateJoined) => nameof(DmlMarkers.Update),
-            nameof(DmlMarkers.UpdateNewJoined) => nameof(DmlMarkers.UpdateNew),
-            nameof(DmlMarkers.DeleteJoined) => nameof(DmlMarkers.Delete),
-            var name => name
-        };
-        var types = call.Method.GetGenericArguments();
-        var entityType = types[^1];
+            builder = typed;
+            return true;
+        }
+        builder = null!;
+        return false;
+    }
+
+    internal abstract Expression Lower(MethodCallExpression call, IModel model, Expression source, string name);
+}
+
+internal abstract class DmlLowering<TSource, TEntity, TResult>(string operation, bool joined) : DmlLowering
+{
+    protected abstract Expression BuildProjection(Func<bool, Expression> image);
+
+    internal sealed override Expression Lower(MethodCallExpression call, IModel model, Expression source, string name)
+    {
+        var entityType = typeof(TEntity);
         var entity = model.FindEntityType(entityType)
             ?? throw new NotSupportedException("RETURNING requires a mapped entity.");
         var table = entity.GetTableName();
@@ -49,7 +54,7 @@ internal static class DmlLowering
             || p.GetColumnName(store) is null || p.GetRelationalTypeMapping().Converter is not null))
             throw new NotSupportedException("RETURNING requires writable mapped CLR properties without value converters.");
 
-        var row = Expression.Parameter(types[0], "row");
+        var row = Expression.Parameter(typeof(TSource), "row");
         Expression targetRow = row;
         if (joined)
         {
@@ -114,9 +119,8 @@ internal static class DmlLowering
                 {
                     role = assignments.TryGetValue(property, out var assigned)
                         ? DmlValueRole.InsertValue : DmlValueRole.InsertDefault;
-                    value = assigned ?? Expression.Constant(
-                        property.ClrType.IsValueType ? Activator.CreateInstance(property.ClrType) : null,
-                        property.ClrType);
+                    // PostgreSQL supplies omitted column values.
+                    value = assigned ?? Expression.Default(property.ClrType);
                 }
                 else if (!previous && assignments.TryGetValue(property, out var assigned))
                 {
@@ -131,25 +135,17 @@ internal static class DmlLowering
                 }
                 if (value.Type != property.ClrType)
                     value = Expression.Convert(value, property.ClrType);
-                var scalar = Expression.Call(DmlMarkers.ValueMethod.MakeGenericMethod(property.ClrType),
-                    Expression.Constant(entity.Name), Expression.Constant(property.Name),
-                    Expression.Constant((int)role), value);
+                var scalar = DmlMarkers.MarkValue(entity.Name, property.Name, role, value);
                 bindings.Add(Expression.Bind(property.PropertyInfo!, scalar));
             }
             return Expression.MemberInit(Expression.New(constructor), bindings);
         }
 
-        var projection = Image(false);
-        if (operation == nameof(DmlMarkers.Update))
-        {
-            var pair = typeof(ReturningUpdate<>).MakeGenericType(entityType);
-            projection = Expression.New(pair.GetConstructor([entityType, entityType])!,
-                [projection, Image(true)], [pair.GetProperty("Updated")!, pair.GetProperty("Prev")!]);
-        }
-        var selector = Expression.Lambda(projection, row);
-        var select = Expression.Call(QueryableMethods.Select.MakeGenericMethod(row.Type, projection.Type),
+        var selector = Expression.Lambda<Func<TSource, TResult>>(BuildProjection(Image), row);
+        var select = Expression.Call(
+            ((Func<IQueryable<TSource>, Expression<Func<TSource, TResult>>, IQueryable<TResult>>)Queryable.Select).Method,
             source, Expression.Quote(selector));
-        return (select, operation, entity.Name);
+        return DmlMarkers.Name<TResult>(select, name, operation, entity.Name);
     }
 
     private static LambdaExpression Unquote(Expression expression)
@@ -159,4 +155,35 @@ internal static class DmlLowering
     private static IProperty Property(IEntityType entity, MemberInfo member)
         => entity.FindProperty(member.Name) is { } property && property.PropertyInfo == member
             ? property : throw new NotSupportedException("Expected a mapped scalar property.");
+}
+
+// The operation-specific classes choose the projection shape. All method and
+// result types are closed by the compiler at the public API boundary.
+internal sealed class SingleImageLowering<TSource, TEntity>(string operation, bool joined)
+    : DmlLowering<TSource, TEntity, TEntity>(operation, joined)
+{
+    internal static readonly SingleImageLowering<TSource, TEntity> Update = new(nameof(DmlMarkers.UpdateNew), false);
+    internal static readonly SingleImageLowering<TSource, TEntity> UpdateJoined = new(nameof(DmlMarkers.UpdateNew), true);
+    internal static readonly SingleImageLowering<TSource, TEntity> Delete = new(nameof(DmlMarkers.Delete), false);
+    internal static readonly SingleImageLowering<TSource, TEntity> DeleteJoined = new(nameof(DmlMarkers.Delete), true);
+    internal static readonly SingleImageLowering<TSource, TEntity> Insert = new(nameof(DmlMarkers.Insert), false);
+
+    protected override Expression BuildProjection(Func<bool, Expression> image) => image(false);
+}
+
+internal sealed class BothImagesLowering<TSource, TEntity>(bool joined)
+    : DmlLowering<TSource, TEntity, ReturningUpdate<TEntity>>(nameof(DmlMarkers.Update), joined)
+{
+    internal static readonly BothImagesLowering<TSource, TEntity> Direct = new(false);
+    internal static readonly BothImagesLowering<TSource, TEntity> Joined = new(true);
+
+    private static readonly Expression<Func<TEntity, TEntity, ReturningUpdate<TEntity>>> Template =
+        (current, previous) => new ReturningUpdate<TEntity>(current, previous);
+    private static readonly Expression<Func<ReturningUpdate<TEntity>, TEntity>> Current = pair => pair.Updated;
+    private static readonly Expression<Func<ReturningUpdate<TEntity>, TEntity>> Previous = pair => pair.Prev;
+
+    protected override Expression BuildProjection(Func<bool, Expression> image)
+        => Expression.New(((NewExpression)Template.Body).Constructor!,
+            [image(false), image(true)],
+            [((MemberExpression)Current.Body).Member, ((MemberExpression)Previous.Body).Member]);
 }

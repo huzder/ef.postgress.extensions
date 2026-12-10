@@ -39,7 +39,7 @@ public static partial class Extensions
         RequireEf(query);
         if (!Enum.IsDefined(wait))
             throw new ArgumentOutOfRangeException(nameof(wait));
-        return query.Provider.CreateQuery<T>(RowLockMarker.Call(query.Expression, typeof(T), mode, wait));
+        return query.Provider.CreateQuery<T>(RowLockMarker.Call<T>(query.Expression, mode, wait));
     }
 }
 
@@ -62,6 +62,11 @@ internal static class RowLockMarker
     private static IQueryable<T> Apply<T>(IQueryable<T> query, [NotParameterized] int mode, [NotParameterized] int wait)
         => throw Untranslated();
 
+    internal static MethodCallExpression Call<T>(Expression source, RowLockMode mode, RowLockWait wait)
+        => Expression.Call(((Func<IQueryable<T>, int, int, IQueryable<T>>)Apply<T>).Method,
+            source, Expression.Constant((int)mode), Expression.Constant((int)wait));
+
+    // Only the identity-projection shorthand is first encountered with erased types.
     internal static MethodCallExpression Call(Expression source, Type element, RowLockMode mode, RowLockWait wait)
         => Expression.Call(Method.MakeGenericMethod(element), source,
             Expression.Constant((int)mode), Expression.Constant((int)wait));
