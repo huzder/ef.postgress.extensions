@@ -38,7 +38,7 @@ public sealed class DmlSqlTranslatingVisitorFactory(RelationalSqlTranslatingExpr
             // A standard SQL function node keeps the value visible to all EF
             // optimizers and parameter processors. It is never emitted as a function.
             return new SqlFunctionExpression(DmlSqlPlan.Prefix + role,
-                [factory.Constant(column), value], property.IsNullable,
+                [factory.ApplyDefaultTypeMapping(factory.Constant(column))!, value], property.IsNullable,
                 [false, false], Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType, mapping);
         }
     }
