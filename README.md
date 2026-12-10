@@ -108,3 +108,28 @@ CTE query roots with CteReferenceExpression. Arbitrary projected CTE row
 shapes, model global filters on CTE entities, inheritance, owned navigations,
 user FromSql and source modification markers are not supported yet. The
 consumer is translated to SQL only, without EF shaper execution.
+
+## PostgreSQL end-to-end tests
+
+GitHub Actions starts a real PostgreSQL 18 service before running the test suite.
+The E2E tests execute the generated `IRelationalCommand` with EF's parameter
+bindings through an open Npgsql connection and assert the returned rows.
+They use connection-local temporary tables; no persistent schema is required.
+
+For a local run (Docker optional if you already have a test database):
+
+```sh
+docker run --rm -d --name extensions-e2e \
+  -e POSTGRES_DB=extensions_e2e -e POSTGRES_USER=extensions \
+  -e POSTGRES_PASSWORD=extensions -p 5432:5432 postgres:18
+
+# Once pg_isready reports ready:
+export POSTGRES_E2E_CONNECTION='Host=127.0.0.1;Port=5432;Database=extensions_e2e;Username=extensions;Password=extensions'
+dotnet test ef.postgress.extensions.slnx --filter 'Category=PostgreSQL'
+docker stop extensions-e2e
+```
+
+Without `POSTGRES_E2E_CONNECTION` the E2E tests are explicitly skipped.
+The tests cover query syntax, continuation syntax, repeated CTE references,
+captured parameter changes, and empty results. EF shaper/materialization
+integration remains out of scope: rows are read from the relational reader.

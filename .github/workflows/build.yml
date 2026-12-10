@@ -7,6 +7,22 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_DB: extensions_e2e
+          POSTGRES_USER: extensions
+          POSTGRES_PASSWORD: extensions
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U extensions -d extensions_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      POSTGRES_E2E_CONNECTION: "Host=127.0.0.1;Port=5432;Database=extensions_e2e;Username=extensions;Password=extensions"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
