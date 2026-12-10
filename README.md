@@ -231,67 +231,6 @@ CI publishes and executes a fully trimmed and a NativeAOT consumer of the
 actual package against PostgreSQL. Its fixed SQL is exported from the JIT
 LINQ consumer, not hand-written. The generator runs at compile time only.
 
-## Source and symbols
-
-The package contains Portable PDBs for runtime and generator assemblies,
-embedded source and Source Link metadata, and original source files in
-`src/runtime/` and `src/generator/` (not automatically compiled in consumer).
-A separate `.snupkg` is built for symbol-server distribution. Both are CI
-artifacts. Native executable symbols are controlled by the consuming
-application's publish settings.
-
-## Deterministic releases
-
-After all EF 9/10/11 checks succeed on a push to main, CI builds the runtime
-and generator again with fixed assembly versions, normalized paths, no PDB
-and no commit-specific metadata. It compares SHA-256 fingerprints and
-effective dependencies/build assets with the preceding release's
-`fingerprint.json`. ZIP timestamps, README-only changes, test changes, PDB
-changes and the release version itself are not release triggers.
-Changes in the compiler or resolved package dependencies may change the fingerprint.
-The normal packages retain full debugging assets and source files.
-
-If the fingerprint changed (or this is the first release), the release job
-increments the shared preview counter, builds the packages with that version,
-and publishes a GitHub prerelease with all three .nupkg, all three .snupkg
-and the comparison manifest. Tags use `v0.0.0-preview.N`; package versions
-use `9.0.0-preview.N`, `10.0.0-preview.N`, and `11.0.0-preview.N`.
-The first release starts at N=3. NuGet.org publication follows the GitHub Release.
-If all fingerprints match, no new tag or release is created.
-Only main pushes can create releases; PR jobs use read-only permissions. A manual main-branch dispatch can retry NuGet publication of an existing release.
-
-## NuGet.org publication
-
-The `publish-nuget` job runs after successful GitHub Release creation. It
-downloads the exact three runtime packages and three symbol packages from
-the release; it never rebuilds them. A successful upload adds
-`nuget-published.json` to the release. Unchanged builds skip already uploaded
-releases, but retry publication if the marker is missing. Upload and symbol
-indexing on NuGet.org are asynchronous.
-
-### One-time Trusted Publishing configuration
-
-1. In your NuGet.org account, open Trusted Publishing and add a GitHub policy.
-   - Repository owner: `huzder`
-   - Repository: `ef.postgress.extensions`
-   - Workflow file: `build.yml`
-   - Environment: `production`.
-   - Package pattern: `EF.PostgresExtensions`
-   - Scopes: allow creating the package and publishing new versions.
-2. Configure a GitHub Actions secret named `NUGET_USER` with the NuGet.org username of the trusted publisher. The publishing job uses the `production` environment. No account identifiers or API keys should be committed.
-3. Make sure the NuGet account owns the package ID, or that it is available
-   for initial publication.
-
-No persistent NuGet API key is required. The job uses `NuGet/login@v1` to
-exchange its GitHub OIDC token for a short-lived API key.
-
-To retry an existing release, use **Actions → build → Run workflow** on
-`main` and enter the release tag, e.g. `v0.0.0-preview.3`. The manual run
-skips compilation and release creation; duplicates are skipped, and missing
-symbol uploads are retried separately. If a package version already belongs
-to another publisher or contains different bytes, investigate the conflict
-before retrying. Do not reuse a published version for changed content.
-
 ## Executable CTE examples
 
 The [CTE documentation tests](ef.postgress.extensions.Tests/EndToEnd/CteDocumentationTests.cs)
