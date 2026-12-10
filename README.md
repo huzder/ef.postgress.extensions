@@ -141,9 +141,9 @@ does not automatically switch the EF adapter.
 
 | EfCoreMajor | TFM | Npgsql EF dependency range | Package version (draft) |
 | --- | --- | --- | --- |
-| 9 | net8.0 | [9.0.4,10.0.0) | 9.0.0-preview.2 |
-| 10 (default) | net10.0 | [10.0.4,11.0.0) | 10.0.0-preview.2 |
-| 11 | net11.0 | [11.0.0,12.0.0) | 11.0.0-preview.2 |
+| 9 | net8.0 | [9.0.4,10.0.0) | 9.0.0-preview.3 |
+| 10 (default) | net10.0 | [10.0.4,11.0.0) | 10.0.0-preview.3 |
+| 11 | net11.0 | [11.0.0,12.0.0) | 11.0.0-preview.3 |
 
 ```sh
 dotnet test ef.postgress.extensions.slnx -p:EfCoreMajor=9
@@ -220,3 +220,50 @@ provider still need explicit `AddEntityFrameworkPostgresExtensions()`.
 Interception requires a compatible C# compiler; another interceptor targeting
 the same call site is a compile-time conflict. CI builds an isolated consumer
 using the actual .nupkg and verifies both automatic registration and opt-out.
+
+## Trimming and NativeAOT
+
+The EF runtime LINQ translation path is **not** a NativeAOT contract.
+EF Core's experimental query precompilation does not recognize this custom
+CTE grammar. Runtime translation and heterogeneous CTE lowering expose
+RequiresDynamicCode / RequiresUnreferencedCode annotations. The NuGet is
+not marked globally IsAotCompatible or IsTrimmable.
+
+For an AOT or fully trimmed application, prepare a fixed SQL shape on an
+untrimmed JIT build host using the same EF model and provider configuration:
+
+```csharp
+var snapshot = query.ToCteCommand(db).Prepare();
+// Persist/generate snapshot.Command.CommandText and snapshot.Command.Parameters.
+// snapshot.ProviderValues contains the EF-converted provider values.
+```
+
+Generate a C# declaration of the prepared command (or load its metadata using
+your own AOT-safe serialization). In the native application:
+
+```csharp
+await using var dataSource = new NpgsqlSlimDataSourceBuilder(connectionString).Build();
+await using var connection = await dataSource.OpenConnectionAsync();
+await using var command = prepared.CreateCommand(connection, providerValues);
+await using var reader = await command.ExecuteReaderAsync();
+```
+
+The prepared path does not initialize EF or compile expressions at runtime.
+It supports built-in scalar input parameters with explicit PostgreSQL types.
+The SQL shape may be specialized for original values (null semantics, inlined
+constants, expanded collections); changing values is valid only if the shape
+remains equivalent. EF value converters run at preparation, not execution.
+Automatic CTE precompilation and EF materialization are not implemented.
+
+CI publishes and executes a fully trimmed and a NativeAOT consumer of the
+actual package against PostgreSQL. Its fixed SQL is exported from the JIT
+LINQ consumer, not hand-written. The generator runs at compile time only.
+
+## Source and symbols
+
+The package contains Portable PDBs for runtime and generator assemblies,
+embedded source and Source Link metadata, and original source files in
+`src/runtime/` and `src/generator/` (not automatically compiled in consumer).
+A separate `.snupkg` is built for symbol-server distribution. Both are CI
+artifacts. Native executable symbols are controlled by the consuming
+application's publish settings.

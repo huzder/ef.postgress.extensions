@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -18,15 +20,21 @@ public sealed record CteCommand(IRelationalCommand Command, IReadOnlyDictionary<
 
 public static class CteCommandExtensions
 {
+    [RequiresUnreferencedCode("EF runtime query translation uses metadata that trimming may remove. Prepare the CTE on an untrimmed build host instead.")]
+    [RequiresDynamicCode("EF runtime query translation is not supported by the NativeAOT execution path. Prepare the CTE before publishing.")]
     public static CteCommand ToCteCommand<TIn, TOut>(
         this RootTableExpressionQueryable<TIn, TOut> query, DbContext context)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(context);
+        if (!RuntimeFeature.IsDynamicCodeSupported)
+            throw new PlatformNotSupportedException("Prepare the CTE before NativeAOT publishing and execute the prepared command.");
         return new CteCommandTranslator(context).Translate(query.Expression);
     }
 }
 
+[RequiresUnreferencedCode("Uses EF runtime query translation.")]
+[RequiresDynamicCode("Uses EF runtime query translation.")]
 internal sealed class CteCommandTranslator(DbContext context)
 {
     private readonly Dictionary<ParameterExpression, Expression> references = new();

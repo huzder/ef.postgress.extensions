@@ -7,6 +7,6 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="EF.PostgresExtensions" Version="$(EfCoreMajor).0.0-preview.2" />
+    <PackageReference Include="EF.PostgresExtensions" Version="$(EfCoreMajor).0.0-preview.3" />
   </ItemGroup>
 </Project>

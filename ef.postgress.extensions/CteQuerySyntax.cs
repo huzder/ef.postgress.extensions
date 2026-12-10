@@ -1,4 +1,5 @@
 using System.Linq.Expressions;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 
 namespace ef.postgress.extensions;
@@ -55,6 +56,8 @@ public sealed class CteQuerySyntax<TRoot, TScope>
 
     // Final FROM + SELECT: C# fuses both clauses into one SelectMany.
     // A query-valued result is the consumer rather than a transparent identifier.
+    [RequiresDynamicCode("Lowering a heterogeneous CTE chain constructs generic methods at runtime.")]
+    [RequiresUnreferencedCode("Lowering a heterogeneous CTE chain constructs generic methods at runtime.")]
     public RootTableExpressionQueryable<TRoot, TOut> SelectMany<TNext, TOut>(
         Expression<Func<TScope, CteDefinition<TNext>>> definition,
         Expression<Func<TScope, IQueryable<TNext>, IQueryable<TOut>>> resultSelector)
@@ -90,6 +93,8 @@ public sealed class CteQuerySyntax<TRoot, TScope>
     }
 
     // A final SELECT consumes the block; its projection is a query, not a row.
+    [RequiresDynamicCode("Lowering a heterogeneous CTE chain constructs generic methods at runtime.")]
+    [RequiresUnreferencedCode("Lowering a heterogeneous CTE chain constructs generic methods at runtime.")]
     public RootTableExpressionQueryable<TRoot, TOut> Select<TOut>(
         Expression<Func<TScope, IQueryable<TOut>>> consumer)
     {

@@ -45,17 +45,52 @@ jobs:
             10) tfm=net10.0 ;;
             11) tfm=net11.0 ;;
           esac
+          native="$RUNNER_TEMP/native-consumer"
+          mkdir -p "$native"
+          cp tests/NativeConsumer/* "$native/"
           for mode in true false; do
             consumer="$RUNNER_TEMP/package-consumer-$mode"
             mkdir -p "$consumer"
             cp tests/PackageConsumer/* "$consumer/"
-            EXPECTED_AUTOREGISTRATION="$mode" dotnet run --project "$consumer/PackageConsumer.csproj" -c Release \
+            PREPARED_CTE_EXPORT="$native/PreparedQuery.g.cs" EXPECTED_AUTOREGISTRATION="$mode" dotnet run --project "$consumer/PackageConsumer.csproj" -c Release \
               -p:EfCoreMajor=${{ matrix.ef }} -p:ConsumerTargetFramework="$tfm" \
               -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts" \
               -p:EFPostgresExtensionsAutoRegistration="$mode"
           done
+      - name: Publish and execute trimmed and NativeAOT consumers
+        shell: bash
+        run: |
+          case "${{ matrix.ef }}" in
+            9) tfm=net8.0 ;;
+            10) tfm=net10.0 ;;
+            11) tfm=net11.0 ;;
+          esac
+          for native in false true; do
+            output="$RUNNER_TEMP/publish-$native"
+            dotnet publish "$RUNNER_TEMP/native-consumer/NativeConsumer.csproj" -c Release -r linux-x64 \
+              -p:EfCoreMajor=${{ matrix.ef }} -p:ConsumerTargetFramework="$tfm" \
+              -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts" \
+              -p:PublishAot="$native" -o "$output"
+            EXPECT_NATIVE="$native" "$output/NativeConsumer"
+          done
+      - name: Verify NuGet source and symbol assets
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, zipfile
+          with zipfile.ZipFile(glob.glob('artifacts/*.nupkg')[0]) as p:
+              names = p.namelist()
+              for path in ('src/runtime/Generation/PreparedCteCommand.cs', 'src/generator/NpgsqlRegistrationGenerator.cs',
+                           'analyzers/dotnet/cs/ef.postgress.extensions.Generator.pdb'):
+                  assert path in names, (path, names)
+              assert any(n.startswith('lib/') and n.endswith('.pdb') for n in names)
+          with zipfile.ZipFile(glob.glob('artifacts/*.snupkg')[0]) as p:
+              assert any(n.endswith('.pdb') for n in p.namelist())
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: nuget-ef${{ matrix.ef }}
-          path: artifacts/*.nupkg
+          path: |
+            artifacts/*.nupkg
+            artifacts/*.snupkg
           if-no-files-found: error

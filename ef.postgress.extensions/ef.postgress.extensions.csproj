@@ -2,11 +2,22 @@
 
   <PropertyGroup>
     <PackageId>EF.PostgresExtensions</PackageId>
-    <Version>$(EfCoreMajor).0.0-preview.2</Version>
+    <Version>$(EfCoreMajor).0.0-preview.3</Version>
     <Description>Composable PostgreSQL CTE extensions for EF Core $(EfCoreMajor).</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>true</EnableAotAnalyzer>
+    <DebugType>portable</DebugType>
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <RepositoryUrl>https://github.com/huzder/ef.postgress.extensions</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <EmbedAllSources>true</EmbedAllSources>
+    <EmbedUntrackedSources>true</EmbedUntrackedSources>
+    <IncludeSymbols>true</IncludeSymbols>
+    <SymbolPackageFormat>snupkg</SymbolPackageFormat>
+    <AllowedOutputExtensionsInPackageBuildOutputFolder>$(AllowedOutputExtensionsInPackageBuildOutputFolder);.pdb</AllowedOutputExtensionsInPackageBuildOutputFolder>
   </PropertyGroup>
 
   <ItemGroup>
@@ -16,6 +27,12 @@
                       ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="../ef.postgress.extensions.Generator/bin/ef$(EfCoreMajor)/$(Configuration)/netstandard2.0/ef.postgress.extensions.Generator.dll"
           Pack="true" PackagePath="analyzers/dotnet/cs/" Visible="false" />
+    <None Include="../ef.postgress.extensions.Generator/bin/ef$(EfCoreMajor)/$(Configuration)/netstandard2.0/ef.postgress.extensions.Generator.pdb"
+          Pack="true" PackagePath="analyzers/dotnet/cs/" Visible="false" />
+    <None Include="**/*.cs" Exclude="obj/**;bin/**" Pack="true" PackagePath="src/runtime/%(RecursiveDir)" />
+    <None Include="../ef.postgress.extensions.Generator/**/*.cs"
+          Exclude="../ef.postgress.extensions.Generator/obj/**;../ef.postgress.extensions.Generator/bin/**"
+          Pack="true" PackagePath="src/generator/%(RecursiveDir)" />
     <None Update="buildTransitive/EF.PostgresExtensions.targets"
           Pack="true" PackagePath="buildTransitive/EF.PostgresExtensions.targets" />
   </ItemGroup>

@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 using System.Linq.Expressions;
 using System.Reflection;
 
@@ -36,9 +38,18 @@ internal sealed class ExpressionQueryProvider : IQueryProvider
     public IQueryable<TElement> CreateQuery<TElement>(Expression expression)
         => new QueryableBuilder<TElement>(expression);
 
+    // Non-generic IQueryProvider.CreateQuery is a runtime-only fallback.
+    // Generic Queryable operators use CreateQuery<T>, which needs no reflection.
+    [UnconditionalSuppressMessage("AOT", "IL3050", Justification = "NativeAOT exits before reflection; generic CreateQuery<T> remains available.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2055", Justification = "Only closes the known, unconstrained QueryableBuilder<> type.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2070", Justification = "Preserve the non-public constructor of QueryableBuilder<> explicitly.")]
+    [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "Preserve the non-public constructor of QueryableBuilder<> explicitly.")]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.NonPublicConstructors, typeof(QueryableBuilder<>))]
     public IQueryable CreateQuery(Expression expression)
     {
         ArgumentNullException.ThrowIfNull(expression);
+        if (!RuntimeFeature.IsDynamicCodeSupported)
+            throw new PlatformNotSupportedException("Use IQueryProvider.CreateQuery<T> rather than the non-generic overload under NativeAOT.");
         var elementType = expression.Type.GetInterfaces().Append(expression.Type)
             .Where(type => type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IQueryable<>))
             .Select(type => type.GetGenericArguments()[0])
