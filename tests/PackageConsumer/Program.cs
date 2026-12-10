@@ -100,7 +100,7 @@ if (Environment.GetEnvironmentVariable("PREPARED_CTE_EXPORT") is string export)
     // A compiler-readable artifact, with no runtime JSON/reflection requirement.
     var sql = System.Text.Json.JsonSerializer.Serialize(prepared.Command.CommandText);
     var name = System.Text.Json.JsonSerializer.Serialize(parameter.Name);
-    File.WriteAllText(export, $"""
+    File.WriteAllText(export, $$"""
         using ef.postgress.extensions.Generation;
         using NpgsqlTypes;
         internal static class PreparedQuery
