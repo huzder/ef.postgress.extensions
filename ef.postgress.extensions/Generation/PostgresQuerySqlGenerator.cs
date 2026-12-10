@@ -78,6 +78,48 @@ public sealed class PostgresQuerySqlGenerator(
         return reference;
     }
 
+    protected override Expression VisitSelect(SelectExpression selectExpression)
+    {
+        if (selectExpression.FindAnnotation(RowLockMarker.ModeAnnotation)?.Value is not int mode)
+            return base.VisitSelect(selectExpression);
+
+        // Npgsql renders the closing parenthesis and alias itself for a
+        // derived table. Emit the modifier INSIDE that boundary instead.
+        var alias = selectExpression.Alias;
+        if (alias is not null)
+        {
+            Sql.AppendLine("(");
+            using (Sql.Indent())
+                VisitLockedSelect(selectExpression.WithAlias(null!), (RowLockMode)mode);
+            Sql.AppendLine().Append(") AS ").Append(Dependencies.SqlGenerationHelper.DelimitIdentifier(alias));
+        }
+        else
+            VisitLockedSelect(selectExpression, (RowLockMode)mode);
+        return selectExpression;
+    }
+
+    private void VisitLockedSelect(SelectExpression select, RowLockMode mode)
+    {
+        if (select.IsDistinct || select.GroupBy.Count != 0 || select.Having is not null)
+            throw new NotSupportedException("PostgreSQL row locks cannot be applied to grouped or distinct SELECTs.");
+        base.VisitSelect(select);
+        Sql.AppendLine().Append(mode switch
+        {
+            RowLockMode.Update => "FOR UPDATE",
+            RowLockMode.NoKeyUpdate => "FOR NO KEY UPDATE",
+            RowLockMode.Share => "FOR SHARE",
+            RowLockMode.KeyShare => "FOR KEY SHARE",
+            _ => throw new InvalidOperationException("Unknown row lock mode.")
+        });
+        Sql.Append((RowLockWait)(int)select.FindAnnotation(RowLockMarker.WaitAnnotation)!.Value! switch
+        {
+            RowLockWait.Wait => "",
+            RowLockWait.NoWait => " NOWAIT",
+            RowLockWait.SkipLocked => " SKIP LOCKED",
+            _ => throw new InvalidOperationException("Unknown row lock wait behavior.")
+        });
+    }
+
     private Expression VisitForUpdate(ForUpdateExpression locked)
     {
         Visit(locked.Source);

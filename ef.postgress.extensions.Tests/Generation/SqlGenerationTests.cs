@@ -148,6 +148,41 @@ public class SqlGenerationTests
         Assert.Contains("FROM __ef_cte_0 AS", sql);
     }
 
+    [Fact]
+    public void Row_Lock_Uses_Ordinary_Ef_Query_And_Stays_Inside_Its_Source()
+    {
+        using var db = CreateContext();
+        var min = 1;
+        var query = db.Messages.Where(m => m.Id > min).OrderBy(m => m.Id).Take(2)
+            .AsForUpdate(RowLockWait.SkipLocked);
+        Assert.Same(((IQueryable<Message>)db.Messages).Provider, query.Provider);
+        var sql = query.ToQueryString();
+        Assert.DoesNotContain("WITH ", sql);
+        Assert.Contains("FOR UPDATE SKIP LOCKED", sql);
+        Assert.True(sql.IndexOf("ORDER BY", StringComparison.Ordinal) < sql.IndexOf("FOR UPDATE", StringComparison.Ordinal));
+        Assert.True(sql.IndexOf("LIMIT", StringComparison.Ordinal) < sql.IndexOf("FOR UPDATE", StringComparison.Ordinal));
+
+        var cte = query.AsCte().Select(m => m.Id).ToQueryString();
+        Assert.Contains("WITH ", cte);
+        Assert.Equal(1, cte.Split("FOR UPDATE").Length - 1);
+        Assert.True(cte.IndexOf("FOR UPDATE", StringComparison.Ordinal)
+            < cte.LastIndexOf("FROM __ef_cte_0", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Row_Lock_Modes_And_Identity_Projection()
+    {
+        using var db = CreateContext();
+        Assert.Contains("FOR NO KEY UPDATE NOWAIT", db.Messages.AsForNoKeyUpdate(RowLockWait.NoWait).ToQueryString());
+        Assert.Contains("FOR SHARE SKIP LOCKED", db.Messages.AsForShare(RowLockWait.SkipLocked).ToQueryString());
+        Assert.Contains("FOR KEY SHARE", db.Messages.AsForKeyShare().ToQueryString());
+        Assert.Contains("FOR UPDATE", db.Messages.Select(m => m.ForUpdate()).ToQueryString());
+        Assert.Contains("FOR SHARE", db.Messages.Select(m => m.ForShare()).ToQueryString());
+        Assert.Throws<ArgumentOutOfRangeException>(() => db.Messages.AsForUpdate((RowLockWait)123));
+        Assert.Throws<NotSupportedException>(() => db.Messages.AsCte().AsForUpdate().ToQueryString());
+        Assert.Throws<NotSupportedException>(() => db.Messages.Distinct().AsForUpdate().ToQueryString());
+    }
+
     private static SelectExpression Select(
         IReadOnlyList<TableExpressionBase> tables, IReadOnlyList<ProjectionExpression> projections)
         => new(alias: null, tables: tables, predicate: null, groupBy: [], having: null,

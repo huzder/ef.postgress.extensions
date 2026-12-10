@@ -21,17 +21,6 @@ public static partial class Extensions
         => call.Method.DeclaringType == typeof(Extensions)
             && call.Method.Name == nameof(AsCte) && call.Arguments.Count == 1;
 
-    // A row marker for use inside a query projection, not a CLR operation.
-    public static T ForUpdate<T>(this T row)
-        => throw QueryableBuilderExecution.NotSupported();
-
-    public static SourceModifiedQueryable<T> AsForUpdate<T>(this IQueryable<T> query)
-    {
-        ArgumentNullException.ThrowIfNull(query);
-        var method = ((Func<IQueryable<T>, SourceModifiedQueryable<T>>)AsForUpdate<T>).Method;
-        return new(Expression.Call(method, query.Expression));
-    }
-
     /// <summary>Updates matching rows and returns both row images (PostgreSQL 18+).</summary>
     public static IQueryable<ReturningUpdate<T>> AsReturningUpdate<T>(
         this IQueryable<T> query,
@@ -120,7 +109,7 @@ public static partial class Extensions
     {
         ArgumentNullException.ThrowIfNull(query);
         if (query.Provider is not IAsyncQueryProvider)
-            throw new NotSupportedException("RETURNING requires an EF Core query provider.");
+            throw new NotSupportedException("PostgreSQL query extensions require an EF Core query provider.");
     }
 
     // Separate modification instances must never be merged by structural CTE

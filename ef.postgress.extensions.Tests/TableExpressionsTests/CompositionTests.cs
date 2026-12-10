@@ -1,4 +1,3 @@
-using System.Linq.Expressions;
 using ef.postgress.extensions;
 
 namespace ef.postgress.extensions.Tests.TableExpressionsTests;
@@ -13,21 +12,12 @@ public class CompositionTests
         => Assert.Throws<NotSupportedException>(() => rows.AsCte());
 
     [Fact]
-    public void Row_Lock_Is_A_Source_Modification_Not_A_Consumer()
+    public void Row_Locks_Require_Ef_Provider()
     {
-        var locked = rows.AsForUpdate();
-        Assert.IsType<SourceModifiedQueryable<Row>>(locked);
-        Call(locked.Expression, nameof(Extensions.AsForUpdate));
-
-        var query = locked.Select(row => row.ForUpdate());
-        var projection = Call(query.Expression, nameof(Queryable.Select));
-        Call(Unquote(projection.Arguments[1]).Body, nameof(Extensions.ForUpdate));
-
-        var composed = locked.Where(row => row.State).OrderBy(row => row.Id);
-        Assert.IsType<QueryableBuilder<Row>>(composed);
-        Assert.Same(locked.Provider, composed.Provider);
-        Assert.Throws<NotSupportedException>(() => composed.ToList());
-        Assert.Throws<NotSupportedException>(() => composed.Count());
+        Assert.Throws<NotSupportedException>(() => rows.AsForUpdate());
+        Assert.Throws<NotSupportedException>(() => rows.AsForNoKeyUpdate());
+        Assert.Throws<NotSupportedException>(() => rows.AsForShare());
+        Assert.Throws<NotSupportedException>(() => rows.AsForKeyShare());
     }
 
     [Fact]
@@ -38,26 +28,6 @@ public class CompositionTests
         Assert.Throws<NotSupportedException>(() => rows.AsReturningDelete());
         Assert.Throws<NotSupportedException>(() => ids.AsReturningInsert(rows, id => new Row { Id = id, State = true }));
     }
-
-    [Fact]
-    public void Provider_Creates_Ordinary_Query_Not_A_Block_Consumer()
-    {
-        var source = rows.AsForUpdate();
-        var rebuilt = source.Provider.CreateQuery(source.Expression);
-        Assert.IsType<QueryableBuilder<Row>>(rebuilt);
-        Assert.Same(source.Expression, rebuilt.Expression);
-    }
-
-    private static MethodCallExpression Call(Expression expression, string name)
-    {
-        var call = Assert.IsAssignableFrom<MethodCallExpression>(expression);
-        Assert.Equal(name, call.Method.Name);
-        return call;
-    }
-
-    private static LambdaExpression Unquote(Expression expression)
-        => Assert.IsAssignableFrom<LambdaExpression>(
-            Assert.IsAssignableFrom<UnaryExpression>(expression).Operand);
 
     private sealed class Row
     {

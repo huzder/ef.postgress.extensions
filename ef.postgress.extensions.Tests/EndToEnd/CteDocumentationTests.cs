@@ -339,6 +339,50 @@ public sealed class CteDocumentationTests
         await CaptureAsync(db, "update-cte", 1);
     }
 
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Row_lock_modes()
+    {
+        await using var db = await OpenAsync("row-locks");
+        // snippet: row-locks
+        await using var transaction = await db.Database.BeginTransactionAsync();
+        var batch = db.Messages.Where(m => m.State == 0).OrderBy(m => m.Id).Take(2)
+            .AsForUpdate(RowLockWait.SkipLocked).AsCte();
+        var rows = await batch.OrderBy(m => m.Id).Select(m => m.Id).ToListAsync();
+        var noKey = await db.Messages.Where(m => m.Id == 3)
+            .AsForNoKeyUpdate(RowLockWait.NoWait).AsCte().ToListAsync();
+        var shared = await db.Messages.Where(m => m.Id == 4)
+            .AsForShare().AsCte().ToListAsync();
+        var keyShared = await db.Messages.Where(m => m.Id == 5)
+            .AsForKeyShare().AsCte().ToListAsync();
+        await transaction.CommitAsync();
+        // end-snippet
+        Assert.Equal(new[] { 1, 2 }, rows);
+        Assert.Equal(3, Assert.Single(noKey).Id);
+        Assert.Equal(4, Assert.Single(shared).Id);
+        Assert.Equal(5, Assert.Single(keyShared).Id);
+        await CaptureAsync(db, "row-locks", 4);
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Locked_batch_update_returning()
+    {
+        await using var db = await OpenAsync("lock-update");
+        // snippet: lock-update
+        var batch = db.Messages.Where(m => m.State == 0)
+            .OrderBy(m => m.Id).Take(2)
+            .AsForUpdate(RowLockWait.SkipLocked).AsCte();
+
+        var changed = await batch.AsReturningUpdate(set => set.Set(m => m.State, m => m.State + 1))
+            .OrderBy(m => m.Updated.Id).ToListAsync();
+        // end-snippet
+        Assert.Equal(new[] { (1, 0, 1), (2, 0, 1) },
+            changed.Select(r => (r.Updated.Id, r.Prev.State, r.Updated.State)));
+        await CaptureAsync(db, "lock-update", 1);
+        Assert.Equal(3, await db.Messages.CountAsync(m => m.State == 1));
+    }
+
     private static string? OutputDirectory => Environment.GetEnvironmentVariable("POSTGRES_CTE_DOCS_DIRECTORY");
 
     private static async Task<ExampleContext> OpenAsync(string id)
@@ -441,6 +485,18 @@ public sealed class CteDocumentationTests
                     Assert.All(entries, entry => Assert.Contains("USING ", entry.Sql));
                 if (id == "update-left")
                     Assert.All(entries, entry => Assert.Contains("LEFT JOIN", entry.Sql));
+                if (id == "row-locks")
+                {
+                    Assert.Contains("FOR UPDATE SKIP LOCKED", entries[0].Sql);
+                    Assert.Contains("FOR NO KEY UPDATE NOWAIT", entries[1].Sql);
+                    Assert.Contains("FOR SHARE", entries[2].Sql);
+                    Assert.Contains("FOR KEY SHARE", entries[3].Sql);
+                }
+                if (id == "lock-update")
+                {
+                    Assert.Contains("FOR UPDATE SKIP LOCKED", entries[0].Sql);
+                    Assert.Contains("RETURNING WITH (OLD AS", entries[0].Sql);
+                }
                 if (id == "parameters")
                 {
                     Assert.All(entries, entry => Assert.Contains("$1", entry.Sql));

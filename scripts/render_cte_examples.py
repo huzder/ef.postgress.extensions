@@ -31,6 +31,10 @@ CASES.update({
     "update-left": ("UPDATE with LEFT JOIN", "Preserve an outer join as a keyed derived source."),
     "update-cte": ("UPDATE with a CTE source", "Join a named SELECT definition and update the target once."),
 })
+CASES.update({
+    "row-locks": ("Row locking modes", "Four PostgreSQL row lock strengths with NOWAIT and SKIP LOCKED."),
+    "lock-update": ("Lock a batch and UPDATE returning", "Select available queue rows and mutate them atomically."),
+})
 MAJORS = (9, 10, 11)
 SOURCE = "ef.postgress.extensions.Tests/EndToEnd/CteDocumentationTests.cs"
 BASE = "https://github.com/huzder/ef.postgress.extensions"

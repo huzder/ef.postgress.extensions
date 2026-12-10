@@ -29,8 +29,8 @@ repeated structurally identical marker expressions reuse a definition. Only mark
 Independent but structurally identical definitions are also shared; volatile
 expressions requiring independent evaluation are not a supported contract.
 
-Nonrecursive uncorrelated SELECT and data-modifying CTEs are supported. Row locking,
-recursive CTEs, split queries with shared scope, and automatic NativeAOT query
+Nonrecursive uncorrelated SELECT and data-modifying CTEs and source-local row locking
+are supported. Recursive CTEs, split queries with shared scope, and automatic NativeAOT query
 precompilation are not part of the CTE contract. Prepared commands are supported
 through the separate build-host preparation API. The preview API replaces
 ToCte/Consume/ToCteCommand with AsCte and standard EF operators.
@@ -103,7 +103,44 @@ FROM, each target key must match at most one source row for deterministic SET
 values; a target row is updated only once, and duplicate matches do not have
 a defined winner. OLD/NEW are always the native actual modified row images.
 
-`AsForUpdate` remains an independent draft.
+## Row locking
+
+```csharp
+await using var tx = await db.Database.BeginTransactionAsync();
+
+var batch = db.Messages.Where(m => m.State == 0)
+    .OrderBy(m => m.Id).Take(10)
+    .AsForUpdate(RowLockWait.SkipLocked).AsCte();
+
+var changes = await batch.AsReturningUpdate(set =>
+    set.Set(m => m.State, m => m.State + 1)).ToListAsync();
+
+await tx.CommitAsync();
+```
+
+| API | PostgreSQL clause |
+| --- | --- |
+| AsForUpdate() | FOR UPDATE |
+| AsForNoKeyUpdate() | FOR NO KEY UPDATE |
+| AsForShare() | FOR SHARE |
+| AsForKeyShare() | FOR KEY SHARE |
+
+All four accept RowLockWait.Wait (default), NoWait or SkipLocked. They return
+ordinary IQueryable instances, without implicitly introducing a CTE. The
+modifier stays inside the SELECT it modifies; apply it before AsCte to lock
+physical rows rather than the CTE reference. Identity projection syntax
+`query.Select(row => row.ForUpdate())` and the corresponding three row markers
+are also supported. Other row-marker projections are rejected.
+
+Place predicates, ordering and batch limits before the modifier. Row locks
+last until transaction end; without an explicit transaction they are released
+at statement completion. PostgreSQL may push outer predicates into a derived
+SELECT, so use AsCte for a reusable named batch. Plain joins lock all participating
+physical tables; to lock only one input, mark that input before joining.
+An explicit OF alias list is not yet supported. Applying a lock to a CTE,
+outer join, grouped or distinct SELECT, set operation or derived input is
+rejected; lock the relevant base-table source first. PostgreSQL's other
+locking restrictions (e.g. aggregate projections) still apply.
 
 ## Build
 

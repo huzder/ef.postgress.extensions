@@ -34,6 +34,17 @@ public sealed class CtePreprocessorFactory(
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            // Lower identity row-lock projections before navigation expansion.
+            if (node.Method.DeclaringType == typeof(Queryable) && node.Method.Name == nameof(Queryable.Select)
+                && node.Arguments[1] is UnaryExpression { Operand: LambdaExpression selector }
+                && selector.Parameters.Count == 1
+                && selector.Body is MethodCallExpression rowMarker
+                && RowLockMarker.TryGetRowMode(rowMarker, out var mode)
+                && ReferenceEquals(rowMarker.Arguments[0], selector.Parameters[0]))
+                return RowLockMarker.Call(Visit(node.Arguments[0])!, selector.ReturnType, mode, RowLockWait.Wait);
+            if (RowLockMarker.TryGetRowMode(node, out _))
+                throw RowLockMarker.Untranslated();
+
             var modification = DmlLowering.IsModification(node);
             if (!modification && !Extensions.IsCteMarker(node))
                 return base.VisitMethodCall(node);
@@ -97,22 +108,44 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
     {
         var method = node.Method.IsGenericMethod ? node.Method.GetGenericMethodDefinition() : node.Method;
         var modification = method == DmlMarkers.NamedMethod;
-        if (!modification && method != CteMarker.Method)
+        var rowLock = method == RowLockMarker.Method;
+        if (!modification && !rowLock && method != CteMarker.Method)
             return base.VisitMethodCall(node);
 
-        if (node.Arguments[1] is not ConstantExpression { Value: string name })
-            throw new InvalidOperationException("Expected a named CTE marker.");
+        string? name = null;
+        if (!rowLock)
+            name = node.Arguments[1] is ConstantExpression { Value: string cteName }
+                ? cteName : throw new InvalidOperationException("Expected a named CTE marker.");
 
         // Descend first: dependencies are assigned names before their consumers.
         if (Visit(node.Arguments[0]) is not ShapedQueryExpression shaped
             || shaped.QueryExpression is not SelectExpression select)
             throw new NotSupportedException("AsCte requires a translatable relational SELECT.");
 
+        // Restrict locking to actual relational rows. In particular a CTE
+        // reference itself cannot be locked; put the marker before AsCte.
+        if (rowLock && (select.IsDistinct || select.GroupBy.Count != 0 || select.Having is not null
+            || select.Tables.Count == 0 || select.Tables[0] is not TableExpression
+            || select.Tables.Skip(1).Any(t => t is not (InnerJoinExpression { Table: TableExpression }
+                or CrossJoinExpression { Table: TableExpression }))))
+            throw new NotSupportedException("Row locking requires physical tables and optionally inner/cross joins; lock before AsCte, outer joins, grouping or set operations.");
+
+        // Pushdown normally removes ORDER BY without LIMIT/OFFSET. Retain it
+        // in a locked SELECT because it can determine lock acquisition order.
+        var lockOrderings = rowLock ? select.Orderings.ToArray() : null;
         // EF generates the projection bindings and unique aliases itself.
         select.PushdownIntoSubquery();
         var inner = (SelectExpression)select.Tables.Single();
         var annotations = inner.GetAnnotations().ToDictionary(a => a.Name, StringComparer.Ordinal);
-        annotations[AnnotationName] = new Annotation(AnnotationName, name);
+        if (rowLock)
+        {
+            annotations[RowLockMarker.ModeAnnotation] = new Annotation(RowLockMarker.ModeAnnotation,
+                (int)((ConstantExpression)node.Arguments[1]).Value!);
+            annotations[RowLockMarker.WaitAnnotation] = new Annotation(RowLockMarker.WaitAnnotation,
+                (int)((ConstantExpression)node.Arguments[2]).Value!);
+        }
+        else
+            annotations[AnnotationName] = new Annotation(AnnotationName, name);
         if (modification)
         {
             var operation = (string)((ConstantExpression)node.Arguments[2]).Value!;
@@ -124,7 +157,7 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
         }
         var marked = new SelectExpression(inner.Alias, inner.Tables.ToList(), inner.Predicate,
             inner.GroupBy.ToList(), inner.Having, inner.Projection.ToList(), inner.IsDistinct,
-            inner.Orderings.ToList(), inner.Offset, inner.Limit, inner.Tags.ToHashSet(),
+            lockOrderings?.ToList() ?? inner.Orderings.ToList(), inner.Offset, inner.Limit, inner.Tags.ToHashSet(),
             annotations, compilation.SqlAliasManager, isMutable: false);
 
         // VisitChildren updates the still-mutable outer SelectExpression in place
@@ -185,8 +218,20 @@ public sealed class CtePostprocessorFactory(
                 select = select.Update(select.Tables, select.Predicate, select.GroupBy, select.Having,
                     projection, select.Orderings, select.Offset, select.Limit);
             }
+            if (select.FindAnnotation(RowLockMarker.ModeAnnotation) is not null)
+            {
+                // A joined table can matter solely because its rows are locked.
+                // Do not let EF prune such a table as an unused join.
+                foreach (var table in select.Tables)
+                {
+                    var alias = table is JoinExpressionBase join ? join.Table.Alias : table.Alias;
+                    if (alias is not null && !ReferencedColumnMap.ContainsKey(alias))
+                        ReferencedColumnMap.Add(alias, new HashSet<string>(StringComparer.Ordinal));
+                }
+            }
             return base.PruneSelect(select, preserveProjection
-                || select.FindAnnotation(CteTranslatingVisitor.AnnotationName) is not null);
+                || select.FindAnnotation(CteTranslatingVisitor.AnnotationName) is not null
+                || select.FindAnnotation(RowLockMarker.ModeAnnotation) is not null);
         }
     }
 }
