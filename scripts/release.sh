@@ -33,12 +33,18 @@ fi
 
 tag="v0.0.0-preview.$next"
 mkdir -p "$work/packages"
+: "${CTE_EXAMPLES_HTML:?Missing documentation from successful E2E tests}"
+test -s "$CTE_EXAMPLES_HTML"
+cp "$CTE_EXAMPLES_HTML" "$work/cte-examples.html"
+cp README.md "$work/README.md"
+printf '\n[CTE examples: executed C# and PostgreSQL logs](https://github.com/huzder/ef.postgress.extensions/releases/download/%s/cte-examples.html)\n' "$tag" >> "$work/README.md"
 for ef in 9 10 11; do
     # Rebuild, rather than pack the version-neutral probe outputs.
     dotnet build ef.postgress.extensions/ef.postgress.extensions.csproj -c Release -t:Rebuild \
         -p:EfCoreMajor="$ef" -p:PackagePreview="$next" -p:ContinuousIntegrationBuild=true
     dotnet pack ef.postgress.extensions/ef.postgress.extensions.csproj -c Release --no-build \
-        -p:EfCoreMajor="$ef" -p:PackagePreview="$next" -p:ContinuousIntegrationBuild=true -o "$work/packages"
+        -p:EfCoreMajor="$ef" -p:PackagePreview="$next" -p:ContinuousIntegrationBuild=true \
+        -p:CteExamplesHtml="$work/cte-examples.html" -p:PackageReadmeSource="$work/README.md" -o "$work/packages"
     test -f "$work/packages/EF.PostgresExtensions.$ef.0.0-preview.$next.nupkg"
     test -f "$work/packages/EF.PostgresExtensions.$ef.0.0-preview.$next.snupkg"
 done
@@ -56,7 +62,7 @@ if gh release view "$tag" --json isDraft --jq '.isDraft' > "$work/draft" 2>/dev/
     fi
     gh release delete "$tag" --yes
 fi
-gh release create "$tag" "$work"/packages/*.nupkg "$work"/packages/*.snupkg "$work/fingerprint.json" \
+gh release create "$tag" "$work"/packages/*.nupkg "$work"/packages/*.snupkg "$work/fingerprint.json" "$work/cte-examples.html" \
     --target "$GITHUB_SHA" --title "$tag" --prerelease \
     --notes "EF Core 9, 10 and 11 packages. Built from $GITHUB_SHA; PostgreSQL, trim and NativeAOT checks passed."
 echo "tag=$tag" >> "$GITHUB_OUTPUT"

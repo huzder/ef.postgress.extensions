@@ -37,6 +37,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     env:
+      POSTGRES_CTE_DOCS_DIRECTORY: ${{ github.workspace }}/cte-captures
       POSTGRES_E2E_CONNECTION: "Host=127.0.0.1;Port=5432;Database=extensions_e2e;Username=extensions;Password=extensions"
     steps:
       - uses: actions/checkout@v4
@@ -48,6 +49,24 @@ jobs:
             8.0.x
             10.0.x
             11.0.x
+      - name: Enable PostgreSQL server JSON logs for documentation
+        shell: bash
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U extensions -d extensions_e2e -c "ALTER SYSTEM SET logging_collector = 'on'"
+          docker exec "$POSTGRES_CONTAINER" psql -v ON_ERROR_STOP=1 -U extensions -d extensions_e2e -c "ALTER SYSTEM SET log_destination = 'stderr,jsonlog'"
+          docker restart "$POSTGRES_CONTAINER"
+          for i in {1..60}; do
+            if docker exec "$POSTGRES_CONTAINER" pg_isready -U extensions -d extensions_e2e >/dev/null 2>&1 &&
+               docker exec "$POSTGRES_CONTAINER" psql -U extensions -d extensions_e2e -Atc "SELECT pg_current_logfile('jsonlog') IS NOT NULL" | grep -qx t; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "PostgreSQL JSON logging did not start" >&2
+          exit 1
       - run: dotnet test ef.postgress.extensions.slnx --configuration Release -p:EfCoreMajor=${{ matrix.ef }}
       - run: dotnet pack ef.postgress.extensions/ef.postgress.extensions.csproj --configuration Release -p:EfCoreMajor=${{ matrix.ef }} --no-build -o artifacts
       - name: Test actual NuGet package in isolated consumer
@@ -102,14 +121,36 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
+          name: cte-captures-ef${{ matrix.ef }}
+          path: cte-captures/*.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
           name: nuget-ef${{ matrix.ef }}
           path: |
             artifacts/*.nupkg
             artifacts/*.snupkg
           if-no-files-found: error
 
-  release:
+  documentation:
     needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cte-captures-ef*
+          path: captures
+      - name: Render CTE examples from successful tests and server logs
+        run: python3 scripts/render_cte_examples.py --captures captures --commit "$GITHUB_SHA" --output docs/cte-examples.html
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cte-examples
+          path: docs/cte-examples.html
+          if-no-files-found: error
+
+  release:
+    needs: [test, documentation]
     outputs:
       tag: ${{ steps.release.outputs.tag }}
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -126,10 +167,15 @@ jobs:
             8.0.x
             10.0.x
             11.0.x
+      - uses: actions/download-artifact@v4
+        with:
+          name: cte-examples
+          path: docs
       - name: Compare deterministic builds and release changed packages
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          CTE_EXAMPLES_HTML: ${{ github.workspace }}/docs/cte-examples.html
         run: bash scripts/release.sh
 
   publish-nuget:

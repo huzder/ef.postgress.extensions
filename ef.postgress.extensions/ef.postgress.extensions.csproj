@@ -6,6 +6,7 @@
     <Version>$(EfCoreMajor).0.0-preview.$(PackagePreview)</Version>
     <Description>Composable PostgreSQL CTE extensions for EF Core $(EfCoreMajor).</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReadmeSource Condition="'$(PackageReadmeSource)' == ''">../README.md</PackageReadmeSource>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
@@ -23,7 +24,8 @@
 
   <ItemGroup>
     <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="$(NpgsqlEfVersionRange)" />
-    <None Include="../README.md" Pack="true" PackagePath="/" />
+    <None Include="$(PackageReadmeSource)" Pack="true" PackagePath="README.md" />
+    <None Include="$(CteExamplesHtml)" Condition="'$(CteExamplesHtml)' != ''" Pack="true" PackagePath="docs/cte-examples.html" />
     <ProjectReference Include="../ef.postgress.extensions.Generator/ef.postgress.extensions.Generator.csproj"
                       ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="../ef.postgress.extensions.Generator/bin/ef$(EfCoreMajor)/$(Configuration)/netstandard2.0/ef.postgress.extensions.Generator.dll"

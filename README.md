@@ -320,3 +320,27 @@ skips compilation and release creation; duplicates are skipped, and missing
 symbol uploads are retried separately. If a package version already belongs
 to another publisher or contains different bytes, investigate the conflict
 before retrying. Do not reuse a published version for changed content.
+
+## Executable CTE examples
+
+The [CTE documentation tests](ef.postgress.extensions.Tests/EndToEnd/CteDocumentationTests.cs)
+contain the actual C# snippets. Every scenario asserts its results on PostgreSQL.
+During CI only, a disposable PostgreSQL container enables JSON logging. Each
+documentation test has a unique application name, enables duration logging,
+and reads the server's own log via `pg_read_file(pg_current_logfile('jsonlog'))`.
+Only completed WITH executions for that test are exported, including the
+server's bind parameter detail. Missing or extra executions fail the test.
+The SQL displayed uses PostgreSQL's positional parameters, not EF's names.
+
+After all EF 9/10/11 jobs pass, CI generates a self-contained
+`cte-examples.html` from these captures and the marked source snippets.
+Find it in the successful workflow's `cte-examples` artifact or in the
+[GitHub release assets](https://github.com/huzder/ef.postgress.extensions/releases).
+Published NuGet packages also contain `docs/cte-examples.html` and a
+version-specific README link to the same release asset. GitHub may download
+the HTML rather than render it; open it locally in a browser.
+Documentation-only test changes regenerate CI artifacts but do not by themselves
+trigger a new library release unless package configuration changes.
+
+Inspired by [Microsoft Learn — CTE examples](https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql).
+Recursive CTEs and DML are intentionally omitted until LINQ translation supports them.
