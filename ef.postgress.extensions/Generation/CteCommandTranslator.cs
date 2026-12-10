@@ -1,7 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.EntityFrameworkCore.Query;
@@ -93,14 +92,7 @@ internal sealed class CteCommandTranslator(DbContext context)
         source = new ReferenceSubstitution(references).Visit(source)!;
         // Extract captured values once for this statement; names must be unique across
         // independently translated statements in the resulting relational command.
-        var localParameters = new Dictionary<string, object?>();
-        var compiler = context.GetService<IQueryCompiler>() as QueryCompiler
-            ?? throw new NotSupportedException("The draft requires the EF QueryCompiler.");
-        source = compiler.ExtractParameters(source, localParameters,
-            context.GetService<IDiagnosticsLogger<DbLoggerCategory.Query>>());
-        var names = localParameters.Keys.ToDictionary(key => key, key => $"cte{index}_{key}");
-        source = new ParameterRenaming(names).Visit(source)!;
-        localParameters = localParameters.ToDictionary(p => names[p.Key], p => p.Value);
+        (source, var localParameters) = EfCompatibility.ExtractParameters(context, source, index);
 
         var compilation = context.GetService<IQueryCompilationContextFactory>().Create(false);
         source = context.GetService<IQueryTranslationPreprocessorFactory>().Create(compilation).Process(source);
@@ -114,11 +106,7 @@ internal sealed class CteCommandTranslator(DbContext context)
 
         // Preserve Npgsql null semantics and parameter expansion before replacing
         // the provider's temporary raw-SQL reference with our CTE table node.
-        var options = RelationalOptionsExtension.Extract(context.GetService<IDbContextOptions>());
-        var processor = context.GetService<IRelationalParameterBasedSqlProcessorFactory>()
-            .Create(new RelationalParameterBasedSqlProcessorParameters(
-                options.UseRelationalNulls, options.ParameterizedCollectionMode));
-        select = (SelectExpression)processor.Process(select, localParameters, out _);
+        select = EfCompatibility.ProcessSql(context, compilation, select, localParameters);
         foreach (var (key, value) in localParameters)
             parameters.Add(key, value);
         return (SelectExpression)new ReferenceTableRewriter(referenceNames).Visit(select)!;
@@ -134,19 +122,6 @@ internal sealed class CteCommandTranslator(DbContext context)
         protected override Expression VisitParameter(ParameterExpression node)
             => references.TryGetValue(node, out var replacement) ? replacement : node;
     }
-
-    // Preserve the EF parameter metadata, including its experimental nullability flag.
-#pragma warning disable EF9100
-    private sealed class ParameterRenaming(Dictionary<string, string> names) : ExpressionVisitor
-    {
-        protected override Expression VisitExtension(Expression node)
-            => node is QueryParameterExpression parameter && names.TryGetValue(parameter.Name, out var name)
-                ? new QueryParameterExpression(name, parameter.Type, parameter.TranslationMode,
-                    parameter.IsNonNullableReferenceType)
-                : base.VisitExtension(node);
-    }
-
-#pragma warning restore EF9100
 
     private sealed class ReferenceTableRewriter(Dictionary<string, string> names) : ExpressionVisitor
     {

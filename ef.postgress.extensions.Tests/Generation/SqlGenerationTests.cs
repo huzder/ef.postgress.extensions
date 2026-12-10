@@ -156,8 +156,11 @@ public class SqlGenerationTests
     private static SelectExpression Select(
         IReadOnlyList<TableExpressionBase> tables, IReadOnlyList<ProjectionExpression> projections)
         => new(alias: null, tables: tables, predicate: null, groupBy: [], having: null,
-            projections: projections, distinct: false, orderings: [], offset: null, limit: null,
-            sqlAliasManager: new SqlAliasManager());
+            projections: projections, distinct: false, orderings: [], offset: null, limit: null
+#if !EFCORE9
+            , sqlAliasManager: new SqlAliasManager()
+#endif
+        );
 
     private static TestContext CreateContext() => new(new DbContextOptionsBuilder<TestContext>()
         .UseNpgsql("Host=localhost;Database=draft;Username=draft;Password=draft")

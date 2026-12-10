@@ -60,13 +60,13 @@ the translator must implement SQL generation and old/new row image semantics.
 dotnet test ef.postgress.extensions.slnx
 ```
 
-.NET 10 SDK or newer. Tests verify expression composition, facade boundaries and SQL generation.
+.NET 11 SDK (with .NET 8/10 runtimes for the other targets). Tests verify expression composition, facade boundaries and SQL generation.
 Enumeration and scalar execution are intentionally unsupported.
 
 ## SQL generator draft
 
 The Generation namespace contains a first, isolated SQL AST extension for
-Npgsql 10.0.4. The CTE facade can be translated via ToCteCommand(context).
+Npgsql EF providers 9–11. The CTE facade can be translated via ToCteCommand(context).
 
 Register the generator with
 `ReplaceService<IQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>()`.
@@ -133,3 +133,27 @@ Without `POSTGRES_E2E_CONNECTION` the E2E tests are explicitly skipped.
 The tests cover query syntax, continuation syntax, repeated CTE references,
 captured parameter changes, and empty results. EF shaper/materialization
 integration remains out of scope: rows are read from the relational reader.
+
+## EF Core compatibility and packing
+
+The same public API is built against each EF Core major independently.
+The package major matches the provider major; targeting a newer .NET runtime
+does not automatically switch the EF adapter.
+
+| EfCoreMajor | TFM | Npgsql EF dependency range | Package version (draft) |
+| --- | --- | --- | --- |
+| 9 | net8.0 | [9.0.4,10.0.0) | 9.0.0-preview.1 |
+| 10 (default) | net10.0 | [10.0.4,11.0.0) | 10.0.0-preview.1 |
+| 11 | net11.0 | [11.0.0,12.0.0) | 11.0.0-preview.1 |
+
+```sh
+dotnet test ef.postgress.extensions.slnx -p:EfCoreMajor=9
+dotnet pack ef.postgress.extensions/ef.postgress.extensions.csproj -p:EfCoreMajor=9 -c Release -o artifacts
+```
+
+CI builds, runs the real PostgreSQL E2E suite, and packs each adapter separately.
+The NuGet ID is `EF.PostgresExtensions`; choose the matching package major
+explicitly and treat restore warnings about incompatible dependencies as errors.
+Packages are CI artifacts, not published to NuGet.org. Internal EF/Npgsql
+APIs can change even in patches; the ranges are compatibility bounds, not
+a claim that every future patch has been tested.
