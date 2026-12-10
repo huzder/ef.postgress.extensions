@@ -1,51 +1,68 @@
-﻿using System.Collections;
 using System.Linq.Expressions;
+using System.Reflection;
 
 namespace ef.postgress.extensions;
 
 public static class Extensions
 {
-    
     public static RootTableExpressionQueryable<TIn, TOut> ToCte<TIn, TOut>(
-        this IQueryable<TIn> query, Expression<Func<TIn, TOut>> setup)
+        this IQueryable<TIn> query,
+        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup)
+        => new(query, setup);
+
+    public static TableExpressionQueryable<TIn, TOut> AsCte<TIn, TOut>(
+        this IQueryable<TIn> query,
+        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup)
+        => new(query, setup);
+
+    internal static MethodCallExpression CteCall<TIn, TOut>(
+        IQueryable<TIn> query,
+        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup,
+        bool root)
     {
-        return new RootTableExpressionQueryable<TIn, TOut>(query, setup);
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(setup);
+        MethodInfo method = root
+            ? ((Func<IQueryable<TIn>, Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>>,
+                RootTableExpressionQueryable<TIn, TOut>>)ToCte<TIn, TOut>).Method
+            : ((Func<IQueryable<TIn>, Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>>,
+                TableExpressionQueryable<TIn, TOut>>)AsCte<TIn, TOut>).Method;
+
+        return Expression.Call(method, query.Expression, Expression.Quote(setup));
     }
-    
-    
-}
 
+    // A row marker for use inside a query projection, not a CLR operation.
+    public static T ForUpdate<T>(this T row)
+        => throw QueryableBuilderExecution.NotSupported();
 
-public class QueryableBuilder<T>(IQueryable<T> queryable)
-{
-    
-}
-public class TableExpressionConsumerQueryable<T> : QueryableBuilder<T>
-{
-}
-
-public class TableExpressionQueryable<T>
-{
-    public TableExpressionConsumerQueryable<TOut> Select<TOut>(Expression<Func<T, TOut>> query)
+    public static TableExpressionConsumerQueryable<T> AsForUpdate<T>(this IQueryable<T> query)
     {
+        ArgumentNullException.ThrowIfNull(query);
+        var method = ((Func<IQueryable<T>, TableExpressionConsumerQueryable<T>>)AsForUpdate<T>).Method;
+        return new(Expression.Call(method, query.Expression));
     }
-    public TableExpressionQueryable<TOut> AsCte<TOut>(Expression<Func<T, TOut>> setup)
+
+    public static TableExpressionConsumerQueryable<ReturningUpdate<T>> AsReturningUpdate<T>(
+        this IQueryable<T> query,
+        Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters)
     {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(setters);
+        var method = ((Func<IQueryable<T>, Expression<Func<UpdateSetters<T>, UpdateSetters<T>>>,
+            TableExpressionConsumerQueryable<ReturningUpdate<T>>>)AsReturningUpdate<T>).Method;
+        return new(Expression.Call(method, query.Expression, Expression.Quote(setters)));
     }
-}
 
-public class TableExpressionQueryable<TIn, TOut>(
-    QueryableBuilder<TIn> source,
-    Expression<Func<TIn, TOut>> setup) : TableExpressionQueryable<TOut>
-{
-}
-
-
-public class RootTableExpressionQueryable<TIn, TOut>(
-    IQueryable<TIn> queryable, 
-    Expression<Func<TIn, TOut>> setup) :
-    TableExpressionQueryable<TIn, TOut>(
-    new QueryableBuilder(queryable),
-    setup);
-{
+    public static TableExpressionConsumerQueryable<TEntity> AsReturningInsert<TSource, TEntity>(
+        this IQueryable<TSource> query,
+        IQueryable<TEntity> target,
+        Expression<Func<TSource, TEntity>> values)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(values);
+        var method = ((Func<IQueryable<TSource>, IQueryable<TEntity>, Expression<Func<TSource, TEntity>>,
+            TableExpressionConsumerQueryable<TEntity>>)AsReturningInsert<TSource, TEntity>).Method;
+        return new(Expression.Call(method, query.Expression, target.Expression, Expression.Quote(values)));
+    }
 }
