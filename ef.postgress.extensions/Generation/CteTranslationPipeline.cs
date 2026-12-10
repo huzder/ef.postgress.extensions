@@ -127,7 +127,7 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
         if (rowLock && (select.IsDistinct || select.GroupBy.Count != 0 || select.Having is not null
             || select.Tables.Count == 0 || select.Tables[0] is not TableExpression
             || select.Tables.Skip(1).Any(t => t is not (InnerJoinExpression { Table: TableExpression }
-                or CrossJoinExpression { Table: TableExpression }))))
+                or CrossJoinExpression { Table: TableExpression }) || t is JoinExpressionBase { IsPrunable: true })))
             throw new NotSupportedException("Row locking requires physical tables and optionally inner/cross joins; lock before AsCte, outer joins, grouping or set operations.");
 
         // Pushdown normally removes ORDER BY without LIMIT/OFFSET. Retain it
@@ -217,17 +217,6 @@ public sealed class CtePostprocessorFactory(
                     || referenced?.Contains(p.Alias) == true).ToArray();
                 select = select.Update(select.Tables, select.Predicate, select.GroupBy, select.Having,
                     projection, select.Orderings, select.Offset, select.Limit);
-            }
-            if (select.FindAnnotation(RowLockMarker.ModeAnnotation) is not null)
-            {
-                // A joined table can matter solely because its rows are locked.
-                // Do not let EF prune such a table as an unused join.
-                foreach (var table in select.Tables)
-                {
-                    var alias = table is JoinExpressionBase join ? join.Table.Alias : table.Alias;
-                    if (alias is not null && !ReferencedColumnMap.ContainsKey(alias))
-                        ReferencedColumnMap.Add(alias, new HashSet<string>(StringComparer.Ordinal));
-                }
             }
             return base.PruneSelect(select, preserveProjection
                 || select.FindAnnotation(CteTranslatingVisitor.AnnotationName) is not null
