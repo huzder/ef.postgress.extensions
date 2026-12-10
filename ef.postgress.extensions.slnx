@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="ef.postgress.extensions.Tests/ef.postgress.extensions.Tests.csproj" />
+  <Project Path="ef.postgress.extensions/ef.postgress.extensions.csproj" />
+</Solution>
