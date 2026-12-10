@@ -2,7 +2,7 @@ using System.Linq.Expressions;
 
 namespace ef.postgress.extensions;
 
-public static class Extensions
+public static partial class Extensions
 {
     public static RootTableExpressionQueryable<TIn, TOut> ToCte<TIn, TOut>(
         this IQueryable<TIn> query,
