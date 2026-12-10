@@ -31,10 +31,10 @@ public class SqlGenerationTests
         var command = db.GetService<IQuerySqlGeneratorFactory>().Create().GetCommand(tree);
         var sql = command.CommandText;
         Assert.StartsWith("WITH ", sql);
-        Assert.Contains("\"request\" AS (", sql);
-        Assert.Contains("\"filtered\" AS (", sql);
-        Assert.Contains("FROM \"request\" AS \"r\"", sql);
-        Assert.Contains("FROM \"filtered\" AS \"f\"", sql);
+        Assert.Contains("request AS (", sql);
+        Assert.Contains("filtered AS (", sql);
+        Assert.Contains("FROM request AS r", sql);
+        Assert.Contains("FROM filtered AS f", sql);
         Assert.Contains("@request_id", sql);
         Assert.Single(command.Parameters);
         Assert.Equal("request_id", command.Parameters[0].InvariantName);
@@ -56,11 +56,29 @@ public class SqlGenerationTests
             new CteConsumerExpression(consumer));
 
         var sql = db.GetService<IQuerySqlGeneratorFactory>().Create().GetCommand(block).CommandText;
-        Assert.Contains("FROM \"messages\" AS \"m\"", sql);
+        Assert.Contains("FROM messages AS m", sql);
         Assert.Contains("FOR UPDATE", sql);
         Assert.True(sql.IndexOf("FOR UPDATE", StringComparison.Ordinal)
-            < sql.IndexOf("FROM \"locked\"", StringComparison.Ordinal));
-        Assert.EndsWith("AS \"l\"", sql.TrimEnd());
+            < sql.IndexOf("FROM locked", StringComparison.Ordinal));
+        Assert.EndsWith("AS l", sql.TrimEnd());
+    }
+
+    [Fact]
+    public void Update_Returning_Reuses_Npgsql_Update_Generation()
+    {
+        using var db = CreateContext();
+        var mapping = db.GetService<IRelationalTypeMappingSource>().FindMapping(typeof(int))!;
+        var table = new TableExpression("m", db.Model.GetRelationalModel().FindTable("messages", null)!);
+        var id = new ColumnExpression("id", "m", typeof(int), mapping, false);
+        var value = new SqlParameterExpression("new_id", typeof(int), mapping);
+        var update = new UpdateExpression(table, Select([table], []), [new ColumnValueSetter(id, value)]);
+        var returning = new UpdateReturningExpression(update, [new ProjectionExpression(id, "id")]);
+
+        var command = db.GetService<IQuerySqlGeneratorFactory>().Create().GetCommand(returning);
+        Assert.StartsWith("UPDATE messages AS m", command.CommandText);
+        Assert.Contains("SET id = @new_id", command.CommandText);
+        Assert.Contains("RETURNING m.id", command.CommandText);
+        Assert.Single(command.Parameters);
     }
 
     [Fact]
