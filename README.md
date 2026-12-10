@@ -60,5 +60,23 @@ the translator must implement SQL generation and old/new row image semantics.
 dotnet test ef.postgress.extensions.slnx
 ```
 
-.NET 10 SDK. Tests verify expression composition and facade boundaries.
+.NET 11 SDK. Tests verify expression composition and facade boundaries.
 Enumeration and scalar execution are intentionally unsupported.
+
+## SQL generator draft
+
+The Generation namespace contains a first, isolated SQL AST extension for
+Npgsql 11.0.0. The LINQ facade tree is not connected to it yet.
+
+Register the generator with
+`ReplaceService<IQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>()`.
+Call the factory's `Create().GetCommand(sqlTree)` with an already-translated
+SQL tree. Standard EF SelectExpression, ColumnExpression and SqlParameterExpression
+nodes are rendered by Npgsql, including parameter registration in one command.
+
+Custom nodes: WithBlockExpression, CteDefinitionExpression, CteConsumerExpression,
+CteReferenceExpression, ForUpdateExpression, UpdateReturningExpression.
+The draft supports unaliased statement bodies, nonrecursive WITH and basic
+FOR UPDATE; it does not validate all PostgreSQL semantics, integrate the
+optimizer/materializer, or translate INSERT RETURNING. No database is needed
+for the generator tests.
