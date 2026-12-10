@@ -60,17 +60,24 @@ internal sealed class PostgresExtensionsOptionsExtension : IDbContextOptionsExte
 
     internal static void RegisterServices(IServiceCollection services)
     {
-        // EF/Npgsql use TryAdd for this singleton. The extension works whether its
-        // ApplyServices runs before or after the Npgsql provider's ApplyServices.
-        var existing = services.Where(d => d.ServiceType == typeof(IQuerySqlGeneratorFactory)).ToArray();
-        if (existing.Any(d => d.ImplementationType != typeof(NpgsqlQuerySqlGeneratorFactory)
-                           && d.ImplementationType != typeof(PostgresQuerySqlGeneratorFactory)))
-            throw new InvalidOperationException(
-                "PostgresExtensions cannot replace a custom IQuerySqlGeneratorFactory. Configure a compatible factory explicitly.");
+        Replace<IQuerySqlGeneratorFactory, NpgsqlQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>(
+            services, ServiceLifetime.Singleton);
+        Replace<IQueryableMethodTranslatingExpressionVisitorFactory, NpgsqlQueryableMethodTranslatingExpressionVisitorFactory, CteTranslatingVisitorFactory>(
+            services, ServiceLifetime.Scoped);
+        Replace<IQueryTranslationPostprocessorFactory, NpgsqlQueryTranslationPostprocessorFactory, CtePostprocessorFactory>(
+            services, ServiceLifetime.Scoped);
+    }
 
+    private static void Replace<TService, TProvider, TExtension>(IServiceCollection services, ServiceLifetime lifetime)
+        where TService : class where TProvider : TService where TExtension : class, TService
+    {
+        var existing = services.Where(d => d.ServiceType == typeof(TService)).ToArray();
+        if (existing.Any(d => d.ImplementationType != typeof(TProvider)
+                           && d.ImplementationType != typeof(TExtension)))
+            throw new InvalidOperationException($"PostgresExtensions cannot replace a custom {typeof(TService).Name}.");
         foreach (var descriptor in existing)
             services.Remove(descriptor);
-        services.AddSingleton<IQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>();
+        services.Add(new ServiceDescriptor(typeof(TService), typeof(TExtension), lifetime));
     }
 
     public void Validate(IDbContextOptions options)

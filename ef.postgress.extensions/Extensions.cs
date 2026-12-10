@@ -1,52 +1,25 @@
 using System.Linq.Expressions;
+using Microsoft.EntityFrameworkCore.Query;
 
 namespace ef.postgress.extensions;
 
 public static partial class Extensions
 {
-    public static RootTableExpressionQueryable<TIn, TOut> ToCte<TIn, TOut>(
-        this IQueryable<TIn> query,
-        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
-        => new(query, setup);
-
-    public static TableExpressionQueryable<TIn, TOut> AsCte<TIn, TOut>(
-        this IQueryable<TIn> query,
-        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
-        => new(query, setup);
-
-    // The only explicit boundary between CTE definitions and the final SQL.
-    public static TableExpressionConsumerQueryable<T> Consume<T>(this IQueryable<T> query)
+    /// <summary>Marks this query as a nonrecursive CTE in the final SQL statement.</summary>
+    public static IQueryable<T> AsCte<T>(this IQueryable<T> query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var method = ((Func<IQueryable<T>, TableExpressionConsumerQueryable<T>>)Consume<T>).Method;
-        return new(query, Expression.Call(method, query.Expression));
+        if (query.Provider is not IAsyncQueryProvider)
+            throw new NotSupportedException("AsCte requires an EF Core query provider.");
+        if (query.Expression is MethodCallExpression call && IsCteMarker(call))
+            return query;
+        var method = ((Func<IQueryable<T>, IQueryable<T>>)AsCte<T>).Method;
+        return query.Provider.CreateQuery<T>(Expression.Call(method, query.Expression));
     }
 
-    internal static MethodCallExpression RootCall<TIn, TOut>(
-        IQueryable<TIn> query,
-        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
-    {
-        ArgumentNullException.ThrowIfNull(query);
-        ArgumentNullException.ThrowIfNull(setup);
-        CteBoundary.Validate(query.Expression);
-        CteBoundary.Validate(setup);
-        var method = ((Func<IQueryable<TIn>, Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>>,
-            RootTableExpressionQueryable<TIn, TOut>>)ToCte<TIn, TOut>).Method;
-        return Expression.Call(method, query.Expression, Expression.Quote(setup));
-    }
-
-    internal static MethodCallExpression SubCall<TIn, TOut>(
-        IQueryable<TIn> query,
-        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
-    {
-        ArgumentNullException.ThrowIfNull(query);
-        ArgumentNullException.ThrowIfNull(setup);
-        CteBoundary.Validate(query.Expression);
-        CteBoundary.Validate(setup);
-        var method = ((Func<IQueryable<TIn>, Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>>,
-            TableExpressionQueryable<TIn, TOut>>)AsCte<TIn, TOut>).Method;
-        return Expression.Call(method, query.Expression, Expression.Quote(setup));
-    }
+    internal static bool IsCteMarker(MethodCallExpression call)
+        => call.Method.DeclaringType == typeof(Extensions)
+            && call.Method.Name == nameof(AsCte) && call.Arguments.Count == 1;
 
     // A row marker for use inside a query projection, not a CLR operation.
     public static T ForUpdate<T>(this T row)

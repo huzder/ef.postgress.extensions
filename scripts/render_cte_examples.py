@@ -14,8 +14,8 @@ CASES = {
     "reuse": ("Repeated CTE reference", "Join a named result set to itself."),
     "aggregate": ("Aggregation", "Group the CTE rows, count them and calculate an average."),
     "union": ("Set operation", "Combine projections with UNION and remove duplicates."),
-    "parameters": ("Continuation syntax and parameters", "Reuse one expression with three parameter values, including an empty result."),
-    "earlier": ("Consume an earlier definition", "The final SELECT need not consume the last CTE."),
+    "parameters": ("Parameters and query cache", "Reuse one expression with three parameter values, including an empty result."),
+    "earlier": ("Reachable definitions only", "Unused LINQ expressions are not emitted into WITH."),
 }
 MAJORS = (9, 10, 11)
 SOURCE = "ef.postgress.extensions.Tests/EndToEnd/CteDocumentationTests.cs"
@@ -39,7 +39,7 @@ def main():
         if key in snippets:
             raise ValueError(f"Duplicate snippet {key}")
         snippets[key] = (textwrap.dedent(body).strip(), source[:match.start(2)].count("\n") + 1)
-    if set(snippets) != set(CASES) | {"execution-helper"}:
+    if set(snippets) != set(CASES):
         raise ValueError(f"Unexpected snippets: {sorted(snippets)}")
 
     parts = ["""<!doctype html>
@@ -58,8 +58,7 @@ pre{margin:0 0 10px;background:var(--code);padding:14px;border-radius:6px;overfl
 <p>Executable C# snippets paired with actual PostgreSQL server logs. All examples assert their returned rows in E2E tests; SQL is not reconstructed from EF logging.</p>"""]
     parts.append(f'<p class="muted">Source commit <a href="{BASE}/commit/{args.commit}">{args.commit[:12]}</a> · EF Core 9 / 10 / 11</p>')
     parts.append('<nav aria-label="Examples">' + ''.join(f'<a href="#{key}">{esc(title)}</a>' for key, (title, _) in CASES.items()) + '</nav>')
-    helper, line = snippets["execution-helper"]
-    parts.append(f'<aside><h2>Shared execution helper</h2><p>Examples assume a configured DbContext with a Messages entity (Id, State, Text). The helper executes the original EF relational command and reads its rows.</p><details><summary>Show helper and imports</summary><pre><code>{esc("using ef.postgress.extensions;\nusing ef.postgress.extensions.Generation;\nusing Microsoft.EntityFrameworkCore;\nusing Microsoft.EntityFrameworkCore.Diagnostics;\nusing Microsoft.EntityFrameworkCore.Infrastructure;\nusing Microsoft.EntityFrameworkCore.Storage;\nusing System.Data.Common;\n\n" + helper)}</code></pre></details></aside>')
+    parts.append('<aside><h2>Setup</h2><p>Examples assume a configured Npgsql DbContext with a Messages entity (Id, State, Text). Import <code>ef.postgress.extensions</code> and <code>Microsoft.EntityFrameworkCore</code>. Execute via standard EF async operators; no custom execution helper is needed.</p></aside>')
     for key, (title, description) in CASES.items():
         code, line = snippets[key]
         parts.append(f'<section id="{key}"><h2>{esc(title)}</h2><p>{esc(description)} · <a href="{BASE}/blob/{args.commit}/{SOURCE}#L{line}">Test source</a></p><div class="pair"><div><h3>C# / LINQ</h3><pre><code>{esc(code)}</code></pre></div><div><h3>PostgreSQL server log</h3>')
@@ -79,7 +78,7 @@ pre{margin:0 0 10px;background:var(--code);padding:14px;border-radius:6px;overfl
                 parts.append(f'<details><summary>Original server log</summary><pre><code>{esc(log)}</code></pre></details>')
             parts.append('</details>')
         parts.append('</div></div></section>')
-    parts.append('<aside><h2>Scope</h2><p>Nonrecursive entity CTE definitions and SELECT consumers are covered. Recursive CTEs, projected CTE definitions, locking and data-modifying CTEs are not yet supported by the LINQ translator.</p><p>Scenario inspiration: <a href="https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql">Microsoft Learn: common table expressions</a>. PostgreSQL logs are captured from the disposable E2E database, with synthetic data only.</p></aside></main></body></html>')
+    parts.append('<aside><h2>Scope</h2><p>Nonrecursive CTE definitions and SELECT consumers are covered. Recursive CTEs, correlated CTEs, locking and data-modifying CTEs are not yet supported by the LINQ translator.</p><p>Scenario inspiration: <a href="https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql">Microsoft Learn: common table expressions</a>. PostgreSQL logs are captured from the disposable E2E database, with synthetic data only.</p></aside></main></body></html>')
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text("\n".join(parts), encoding="utf-8")
 

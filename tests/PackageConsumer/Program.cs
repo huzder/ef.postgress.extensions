@@ -75,14 +75,8 @@ if (!enabled)
 await db.Database.OpenConnectionAsync();
 await db.Database.ExecuteSqlRawAsync("CREATE TEMP TABLE package_messages (id integer PRIMARY KEY); INSERT INTO package_messages VALUES (1), (2), (3);");
 var min = 1;
-var query = db.Messages.Where(m => m.Id > min).ToCte(cte => cte.Select(m => m.Id).Consume());
-var command = query.ToCteCommand(db);
-await using var reader = await command.Command.ExecuteReaderAsync(
-    new RelationalCommandParameterObject(db.GetService<IRelationalConnection>(),
-        command.ParameterValues, null, db, null), CancellationToken.None);
-var rows = new List<int>();
-while (await reader.ReadAsync())
-    rows.Add(reader.DbDataReader.GetInt32(0));
+var query = db.Messages.Where(m => m.Id > min).AsCte().Select(m => m.Id);
+var rows = await query.ToListAsync();
 if (!rows.OrderBy(x => x).SequenceEqual(new[] { 2, 3 }))
     throw new InvalidOperationException("Unexpected CTE query result.");
 Console.WriteLine("Package auto-registration and PostgreSQL execution passed.");
@@ -91,7 +85,7 @@ Console.WriteLine("Package auto-registration and PostgreSQL execution passed.");
 // native/trimmed consumer. This smoke scenario has exactly one integer parameter.
 if (Environment.GetEnvironmentVariable("PREPARED_CTE_EXPORT") is string export)
 {
-    var prepared = command.Prepare();
+    var prepared = query.Prepare();
     var parameter = prepared.Command.Parameters.Single();
     if (parameter.Type != NpgsqlTypes.NpgsqlDbType.Integer ||
         prepared.ProviderValues[parameter.Name] is not int value || value != min)

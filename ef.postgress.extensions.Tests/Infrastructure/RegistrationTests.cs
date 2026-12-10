@@ -23,8 +23,8 @@ public class RegistrationTests
         var db = scope.ServiceProvider.GetRequiredService<TestContext>();
         AssertEnabled(db);
 
-        var query = db.Messages.ToCte(cte => cte.Select(m => m.Id).Consume());
-        Assert.StartsWith("WITH ", query.ToCteCommand(db).CommandText);
+        var query = db.Messages.AsCte().Select(m => m.Id);
+        Assert.StartsWith("WITH ", query.ToQueryString());
     }
 
     [Fact]
@@ -49,9 +49,8 @@ public class RegistrationTests
 
         AssertEnabled(enabled);
         Assert.IsType<NpgsqlQuerySqlGeneratorFactory>(disabled.GetService<IQuerySqlGeneratorFactory>());
-        var query = disabled.Messages.ToCte(cte => cte.Consume());
-        var exception = Assert.Throws<InvalidOperationException>(() => query.ToCteCommand(disabled));
-        Assert.Contains("UsePostgresExtensions", exception.Message);
+        var query = disabled.Messages.AsCte();
+        Assert.Throws<InvalidOperationException>(() => query.ToQueryString());
     }
 
     [Fact]
@@ -119,6 +118,8 @@ public class RegistrationTests
     {
         var factory = Assert.IsType<PostgresQuerySqlGeneratorFactory>(db.GetService<IQuerySqlGeneratorFactory>());
         Assert.IsType<PostgresQuerySqlGenerator>(factory.Create());
+        Assert.IsType<CteTranslatingVisitorFactory>(db.GetService<IQueryableMethodTranslatingExpressionVisitorFactory>());
+        Assert.IsType<CtePostprocessorFactory>(db.GetService<IQueryTranslationPostprocessorFactory>());
         Assert.DoesNotContain("WITH ", db.Messages.Where(m => m.Id > 0).ToQueryString());
     }
 

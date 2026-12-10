@@ -1,58 +1,50 @@
 # ef.postgress.extensions
 
-PostgreSQL query composition over expression trees. A draft LINQ-to-SQL bridge
-supports nonrecursive entity CTE blocks; execution/materialization is not implemented.
+PostgreSQL query composition over ordinary EF Core IQueryable expressions.
 
-## Block grammar
-
-```text
-RootTableExpressionQueryable     WITH cte AS (...),
-  TableExpressionQueryable       subcte AS (...),
-    TableExpressionQueryable     another AS (...)
-      TableExpressionConsumerQueryable  SELECT ... / final SQL
-
-SourceModifiedQueryable          independent SQL source modification scope
-```
-
-The root and CTE definitions are not IQueryable sources. Their quoted
-continuations receive an ordinary IQueryable representing a CTE reference.
-Only a sub-CTE or a consumer is a valid continuation. A root cannot be nested
-in a block. A consumer closes a block, not a LINQ projection or source modifier.
+## CTE API
 
 ```csharp
-var query = db.Messages.ToCte(messages =>
-    messages.Where(m => m.State == 0).AsCte(pending =>
-        (from message in pending
-         select message.Id).Consume()));
+using ef.postgress.extensions;
+using Microsoft.EntityFrameworkCore;
+
+var initial = db.Messages.Where(m => m.Id > min).AsCte();
+var pending = initial.Where(m => m.State == 0).AsCte();
+
+var query = from message in pending
+            join original in initial on message.Id equals original.Id
+            select new { message.Id, original.Text };
+
+var rows = await query.ToListAsync();
+var sql = query.ToQueryString();
 ```
 
-The final query can be arbitrary and need not read the last CTE.
-`Consume()` explicitly marks the boundary. `query.Expression` is the input
-to the future translator. The root is intentionally not IQueryable; normal
-LINQ belongs inside the block, before Consume.
+`AsCte()` marks an ordinary IQueryable; no root, consumer, or execution facade
+is needed. EF owns query compilation, parameter extraction, caching and
+materialization. The translating visitor pushes marked queries down to
+ordinary SelectExpressions, the postprocessor preserves their projections,
+and the SQL generator hoists them in post-order into a single WITH scope.
+Repeated structurally identical translated marker expressions reuse a
+definition. Only markers reachable from the executed expression participate.
+Independent but structurally identical definitions are also shared; volatile
+expressions requiring independent evaluation are not a supported contract.
 
-## Source modifications
+Nonrecursive uncorrelated SELECT CTEs are supported. DML, row locking,
+recursive CTEs, split queries with shared scope, and automatic NativeAOT query
+precompilation are not part of the CTE contract. Prepared commands are supported
+through the separate build-host preparation API. The preview API replaces
+ToCte/Consume/ToCteCommand with AsCte and standard EF operators.
+
+## Source modifications (draft)
 
 ```csharp
 var locked = db.Messages.Where(m => m.State == 0).AsForUpdate();
-
-var query = db.Messages.ToCte(messages =>
-    messages.Select(message => message.ForUpdate()).AsCte(locked =>
-        locked.Consume()));
-
 var updated = db.Messages.Where(m => m.State == 0)
     .AsReturningUpdate(set => set.Set(m => m.State, m => 1));
-
-var inserted = source.AsReturningInsert(db.Messages,
-    item => new Message { Id = item.Id, State = 0 });
 ```
 
-AsForUpdate, AsReturningUpdate and AsReturningInsert return
-SourceModifiedQueryable, not a CTE continuation. Ordinary LINQ over them
-produces ordinary QueryableBuilder nodes and retains the marker in the tree.
-ForUpdate is a row marker inside an expression. A modified source can become
-a CTE definition or be explicitly consumed. Setter chains are quoted, and
-the translator must implement SQL generation and old/new row image semantics.
+Source modification facades and SQL AST nodes remain independent drafts; they
+are not wired into EF execution yet.
 
 ## Build
 
@@ -60,59 +52,12 @@ the translator must implement SQL generation and old/new row image semantics.
 dotnet test ef.postgress.extensions.slnx
 ```
 
-.NET 11 SDK (with .NET 8/10 runtimes for the other targets). Tests verify expression composition, facade boundaries and SQL generation.
-Enumeration and scalar execution are intentionally unsupported.
-
-## SQL generator draft
-
-The Generation namespace contains a first, isolated SQL AST extension for
-Npgsql EF providers 9–11. The CTE facade can be translated via ToCteCommand(context).
-
-Enable the package once in the DbContext options (see DI registration below).
-Call the factory's `Create().GetCommand(sqlTree)` with an already-translated
-SQL tree. Standard EF SelectExpression, ColumnExpression and SqlParameterExpression
-nodes are rendered by Npgsql, including parameter registration in one command.
-
-Custom nodes: WithBlockExpression, CteDefinitionExpression, CteConsumerExpression,
-CteReferenceExpression, ForUpdateExpression, UpdateReturningExpression.
-The draft supports unaliased statement bodies, nonrecursive WITH and basic
-FOR UPDATE; it does not validate all PostgreSQL semantics, integrate the
-materializer, or translate INSERT RETURNING. No database is needed
-for the generator tests.
-
-## LINQ query syntax
-
-```csharp
-using ef.postgress.extensions;
-using ef.postgress.extensions.Generation;
-
-var query =
-    from messages in db.Messages.ToCte()
-    from pending in messages.Where(m => m.State == 0).AsCte()
-    select pending.Select(m => m.Id);
-
-var command = query.ToCteCommand(db);
-// command.CommandText: one WITH statement
-// command.ParameterValues: EF-extracted values for the relational command
-```
-
-Enable the package as shown below. Both continuation syntax and query
-syntax use the same translator. The outer query syntax builds CTE definitions,
-while the final select produces an ordinary relational query.
-
-The current bridge supports mapped single-table entity definitions and a
-normal EF SELECT consumer. It runs the provider preprocessor, translator,
-postprocessor and parameter processor per SELECT, then replaces temporary
-CTE query roots with CteReferenceExpression. Arbitrary projected CTE row
-shapes, model global filters on CTE entities, inheritance, owned navigations,
-user FromSql and source modification markers are not supported yet. The
-consumer is translated to SQL only, without EF shaper execution.
+.NET 11 SDK with .NET 8/10 runtimes for the other targets.
 
 ## PostgreSQL end-to-end tests
 
 GitHub Actions starts a real PostgreSQL 18 service before running the test suite.
-The E2E tests execute the generated `IRelationalCommand` with EF's parameter
-bindings through an open Npgsql connection and assert the returned rows.
+The E2E tests execute ordinary EF LINQ queries through an open Npgsql connection and assert the materialized results.
 They use connection-local temporary tables; no persistent schema is required.
 
 For a local run (Docker optional if you already have a test database):
@@ -129,9 +74,7 @@ docker stop extensions-e2e
 ```
 
 Without `POSTGRES_E2E_CONNECTION` the E2E tests are explicitly skipped.
-The tests cover query syntax, continuation syntax, repeated CTE references,
-captured parameter changes, and empty results. EF shaper/materialization
-integration remains out of scope: rows are read from the relational reader.
+Tests cover repeated CTE references, projected CTEs, tracked entities, terminal operators, captured parameter changes and empty results.
 
 ## EF Core compatibility and packing
 
@@ -170,7 +113,7 @@ services.AddDbContext<AppDbContext>(options =>
 
 Alternatively use `options.UseNpgsql(connectionString).UsePostgresExtensions()`.
 The same options API works with `AddDbContextPool`, `AddDbContextFactory` and
-`OnConfiguring`. The extension registers the singleton SQL generator factory
+`OnConfiguring`. The extension registers the SQL generator and scoped translation/postprocessing factories
 in EF's internal service provider, not the application's DI container.
 It is idempotent and does not replace the Npgsql provider itself. With the packaged source generator, direct UseNpgsql calls in consumer source code automatically enable it (see below).
 
@@ -225,15 +168,14 @@ using the actual .nupkg and verifies both automatic registration and opt-out.
 
 The EF runtime LINQ translation path is **not** a NativeAOT contract.
 EF Core's experimental query precompilation does not recognize this custom
-CTE grammar. Runtime translation and heterogeneous CTE lowering expose
-RequiresDynamicCode / RequiresUnreferencedCode annotations. The NuGet is
+CTE grammar. The build-host preparation API exposes RequiresDynamicCode / RequiresUnreferencedCode annotations. The NuGet is
 not marked globally IsAotCompatible or IsTrimmable.
 
 For an AOT or fully trimmed application, prepare a fixed SQL shape on an
 untrimmed JIT build host using the same EF model and provider configuration:
 
 ```csharp
-var snapshot = query.ToCteCommand(db).Prepare();
+var snapshot = query.Prepare();
 // Persist/generate snapshot.Command.CommandText and snapshot.Command.Parameters.
 // snapshot.ProviderValues contains the EF-converted provider values.
 ```
@@ -253,7 +195,7 @@ It supports built-in scalar input parameters with explicit PostgreSQL types.
 The SQL shape may be specialized for original values (null semantics, inlined
 constants, expanded collections); changing values is valid only if the shape
 remains equivalent. EF value converters run at preparation, not execution.
-Automatic CTE precompilation and EF materialization are not implemented.
+Automatic CTE precompilation is not implemented. The JIT query path uses standard EF materialization; prepared native commands return a reader.
 
 CI publishes and executes a fully trimmed and a NativeAOT consumer of the
 actual package against PostgreSQL. Its fixed SQL is exported from the JIT

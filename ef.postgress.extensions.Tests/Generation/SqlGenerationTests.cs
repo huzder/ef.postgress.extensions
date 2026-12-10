@@ -104,53 +104,48 @@ public class SqlGenerationTests
 
 
     [Fact]
-    public void Linq_Cte_Syntax_Produces_A_Single_Parameterized_Command()
+    public void Linq_Cte_Uses_One_With_And_Ordinary_Ef_Parameters()
     {
         using var db = CreateContext();
         var min = 3;
         var max = 20;
-        var query =
-            from initial in db.Messages.Where(m => m.Id > min).ToCte()
-            from pending in initial.Where(m => m.Id < max).AsCte()
-            select (from m in pending
+        var initial = db.Messages.Where(m => m.Id > min).AsCte();
+        var pending = initial.Where(m => m.Id < max).AsCte();
+        var query = from m in pending
                     join original in initial on m.Id equals original.Id
-                    select m.Id);
+                    select m.Id;
 
-        var result = query.ToCteCommand(db);
-        var sql = result.CommandText;
+        using var command = query.CreateDbCommand();
+        var sql = command.CommandText;
         Assert.StartsWith("WITH ", sql);
-        Assert.Contains("__ef_cte_0 AS (", sql);
-        Assert.Contains("__ef_cte_1 AS (", sql);
+        Assert.Equal(1, sql.Split("WITH ").Length - 1);
+        Assert.Equal(1, sql.Split("__ef_cte_0 AS (").Length - 1);
+        Assert.Equal(1, sql.Split("__ef_cte_1 AS (").Length - 1);
         Assert.Contains("FROM __ef_cte_0 AS", sql);
         Assert.Contains("FROM __ef_cte_1 AS", sql);
         Assert.Contains("JOIN __ef_cte_0 AS", sql);
-        Assert.Contains("WHERE", sql);
-        Assert.Equal(2, result.Command.Parameters.Count);
-        Assert.Contains(3, result.ParameterValues.Values);
-        Assert.Contains(20, result.ParameterValues.Values);
-        Assert.All(result.Command.Parameters,
-            p => Assert.True(result.ParameterValues.ContainsKey(p.InvariantName)));
+        Assert.Equal(2, command.Parameters.Count);
+        Assert.Contains(3, command.Parameters.Cast<System.Data.Common.DbParameter>().Select(p => p.Value));
+        Assert.Contains(20, command.Parameters.Cast<System.Data.Common.DbParameter>().Select(p => p.Value));
     }
 
     [Fact]
-    public void Continuation_Syntax_Uses_The_Same_Translator()
+    public void Direct_Repeated_Marker_Is_Idempotent()
     {
         using var db = CreateContext();
-        var query = db.Messages.ToCte(messages =>
-            messages.Where(m => m.Id > 0).AsCte(filtered =>
-                filtered.Select(m => m.Id).Consume()));
-        var sql = query.ToCteCommand(db).CommandText;
-        Assert.StartsWith("WITH ", sql);
+        var query = db.Messages.AsCte();
+        Assert.Same(query, query.AsCte());
+        Assert.Equal(1, query.ToQueryString().Split(" AS (").Length - 1);
+    }
+
+    [Fact]
+    public void Projected_Cte_Is_A_Normal_Query()
+    {
+        using var db = CreateContext();
+        var ids = db.Messages.Select(m => m.Id).AsCte();
+        var sql = ids.Where(id => id > 0).ToQueryString();
+        Assert.Contains("WITH ", sql);
         Assert.Contains("FROM __ef_cte_0 AS", sql);
-        Assert.Contains("FROM __ef_cte_1 AS", sql);
-    }
-
-    [Fact]
-    public void Projected_Cte_Definitions_Are_Explicitly_Unsupported()
-    {
-        using var db = CreateContext();
-        var query = db.Messages.Select(m => m.Id).ToCte(ids => ids.Consume());
-        Assert.Throws<NotSupportedException>(() => query.ToCteCommand(db));
     }
 
     private static SelectExpression Select(

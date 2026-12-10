@@ -27,21 +27,20 @@ public class CteExecutionTests
         await using var db = await OpenSeededContext();
         var min = 1;
         var max = 5;
-        var query =
-            from initial in db.Messages.Where(m => m.Id > min).ToCte()
-            from pending in initial.Where(m => m.Id < max && m.State == 0).AsCte()
-            select (from message in pending
+        var initial = db.Messages.Where(m => m.Id > min).AsCte();
+        var pending = initial.Where(m => m.Id < max && m.State == 0).AsCte();
+        var query = from message in pending
                     join original in initial on message.Id equals original.Id
                     orderby message.Id
-                    select new { message.Id, original.Text });
+                    select new { message.Id, original.Text };
 
-        var result = await ReadRows(db, query.ToCteCommand(db));
-        Assert.Equal(new[] { (2, "two"), (4, "four") }, result);
+        var result = await query.ToListAsync();
+        Assert.Equal(new[] { (2, "two"), (4, "four") }, result.Select(m => (m.Id, m.Text)));
 
-        // The expression is built once. New captured values must reach the server.
+        // Reuse the query and EF's cached translation with changed captured values.
         min = 3;
         max = 6;
-        var updated = await ReadRows(db, query.ToCteCommand(db));
+        var updated = (await query.ToListAsync()).Select(m => (m.Id, m.Text)).ToArray();
         Assert.Equal(new[] { (4, "four"), (5, "five") }, updated);
 
         // Compare against normal EF execution on the same physical connection.
@@ -55,36 +54,38 @@ public class CteExecutionTests
 
     [PostgresFact]
     [Trait("Category", "PostgreSQL")]
-    public async Task Continuation_Syntax_Executes_And_Returns_Empty_When_No_Rows_Match()
+    public async Task Projected_Cte_And_Standard_Terminal_Operators()
     {
         await using var db = await OpenSeededContext();
         var state = 1;
-        var query = db.Messages.ToCte(messages =>
-            messages.Where(m => m.State == state).AsCte(filtered =>
-                filtered.OrderBy(m => m.Id)
-                    .Select(m => new { m.Id, m.Text }).Consume()));
+        var query = db.Messages.Where(m => m.State == state)
+            .Select(m => new { m.Id, m.Text }).AsCte();
 
-        Assert.Equal(new[] { (3, "three") }, await ReadRows(db, query.ToCteCommand(db)));
-
+        Assert.Equal(3, (await query.SingleAsync()).Id);
+        Assert.Equal(1, await query.CountAsync());
         state = 99;
-        Assert.Empty(await ReadRows(db, query.ToCteCommand(db)));
+        Assert.False(await query.AnyAsync());
+        Assert.Empty(await query.ToListAsync());
     }
 
-    private static async Task<(int Id, string Text)[]> ReadRows(DbContext db, CteCommand command)
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Different_Consumers_Reuse_Full_Cte_Projection_And_Materialize_Entities()
     {
-        Assert.StartsWith("WITH ", command.CommandText);
-        var parameterObject = new RelationalCommandParameterObject(
-            db.GetService<IRelationalConnection>(), command.ParameterValues,
-            readerColumns: null, context: db,
-            logger: db.GetService<IRelationalCommandDiagnosticsLogger>());
-
-        // Execute the exact generated EF command with EF's own parameter bindings.
-        // No reconstruction of SQL, NpgsqlParameters or interpolation.
-        await using var reader = await command.Command.ExecuteReaderAsync(parameterObject, CancellationToken.None);
-        var result = new List<(int, string)>();
-        while (await reader.ReadAsync())
-            result.Add((reader.DbDataReader.GetInt32(0), reader.DbDataReader.GetString(1)));
-        return result.ToArray();
+        await using var db = await OpenSeededContext();
+        var pending = db.Messages.Where(m => m.State == 0).AsCte();
+        var query = from a in pending
+                    join b in pending on a.Id equals b.Id
+                    orderby a.Id
+                    select new { a.Id, b.Text };
+        var sql = query.ToQueryString();
+        Assert.Equal(1, sql.Split("__ef_cte_0 AS (").Length - 1);
+        Assert.DoesNotContain("__ef_cte_1 AS (", sql);
+        Assert.Equal(new[] { "one", "two", "four", "five" },
+            (await query.ToListAsync()).Select(x => x.Text));
+        var entity = await pending.SingleAsync(m => m.Id == 1);
+        Assert.Equal("one", entity.Text);
+        Assert.Same(entity, db.Messages.Local.Single(m => m.Id == 1));
     }
 
     private static async Task<TestContext> OpenSeededContext()

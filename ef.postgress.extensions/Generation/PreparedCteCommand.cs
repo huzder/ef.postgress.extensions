@@ -1,4 +1,6 @@
 using System.Data;
+using System.Diagnostics.CodeAnalysis;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using NpgsqlTypes;
 
@@ -76,12 +78,14 @@ public static class CtePreparationExtensions
     /// The snapshot preserves those exact provider values; reuse with other values
     /// is only valid when the caller knows that the SQL shape remains equivalent.
     /// </summary>
-    public static PreparedCteSnapshot Prepare(this CteCommand source)
+    [RequiresUnreferencedCode("Preparing a query uses EF runtime translation.")]
+    [RequiresDynamicCode("Preparing a query uses EF runtime translation.")]
+    public static PreparedCteSnapshot Prepare(this IQueryable source)
     {
         ArgumentNullException.ThrowIfNull(source);
-        using var prototype = new NpgsqlCommand();
-        foreach (var parameter in source.Command.Parameters)
-            parameter.AddDbParameter(prototype, source.ParameterValues);
+        using var prototype = source.CreateDbCommand();
+        if (prototype is not NpgsqlCommand)
+            throw new NotSupportedException("Expected a PostgreSQL command.");
 
         var metadata = new List<PreparedCteParameter>();
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -92,7 +96,7 @@ public static class CtePreparationExtensions
             metadata.Add(new(p.ParameterName, p.NpgsqlDbType, p.Size, p.Precision, p.Scale));
             values.Add(p.ParameterName, p.Value is DBNull ? null : p.Value);
         }
-        return new(new PreparedCteCommand(source.CommandText, metadata),
+        return new(new PreparedCteCommand(prototype.CommandText, metadata),
             new System.Collections.ObjectModel.ReadOnlyDictionary<string, object?>(values));
     }
 }

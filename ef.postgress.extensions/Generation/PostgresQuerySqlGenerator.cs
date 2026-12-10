@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
+using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
 using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql.EntityFrameworkCore.PostgreSQL.Query.Internal;
 
@@ -16,7 +17,12 @@ public sealed class PostgresQuerySqlGenerator(
 {
     protected override void GenerateRootCommand(Expression queryExpression)
     {
-        if (queryExpression is WithBlockExpression or SourceModifiedExpression)
+        if (queryExpression is SelectExpression select && CteSqlHoister.Rewrite(select) is { } block)
+        {
+            GenerateTagsHeaderComment(select.Tags);
+            Visit(block);
+        }
+        else if (queryExpression is WithBlockExpression or SourceModifiedExpression)
             Visit(queryExpression);
         else
             base.GenerateRootCommand(queryExpression);

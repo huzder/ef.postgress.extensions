@@ -1,11 +1,6 @@
-using System.Data.Common;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using ef.postgress.extensions.Generation;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
-using Microsoft.EntityFrameworkCore.Infrastructure;
-using Microsoft.EntityFrameworkCore.Storage;
 using Npgsql;
 
 namespace ef.postgress.extensions.Tests.EndToEnd;
@@ -20,11 +15,8 @@ public sealed class CteDocumentationTests
         await using var db = await OpenAsync("single");
         // snippet: single
         var min = 2;
-        var query =
-            from messages in db.Messages.Where(m => m.Id > min).ToCte()
-            select messages.OrderBy(m => m.Id).Select(m => m.Id);
-
-        var rows = await ExecuteAsync(db, query.ToCteCommand(db), r => r.GetInt32(0));
+        var messages = db.Messages.Where(m => m.Id > min).AsCte();
+        var rows = await messages.OrderBy(m => m.Id).Select(m => m.Id).ToListAsync();
         // end-snippet
         Assert.Equal(new[] { 3, 4, 5 }, rows);
         await CaptureAsync(db, "single", 1);
@@ -38,13 +30,10 @@ public sealed class CteDocumentationTests
         // snippet: dependent
         var min = 1;
         var max = 5;
-        var query =
-            from initial in db.Messages.Where(m => m.Id > min).ToCte()
-            from pending in initial.Where(m => m.State == 0).AsCte()
-            from limited in pending.Where(m => m.Id < max).AsCte()
-            select limited.OrderBy(m => m.Id).Select(m => m.Id);
-
-        var rows = await ExecuteAsync(db, query.ToCteCommand(db), r => r.GetInt32(0));
+        var initial = db.Messages.Where(m => m.Id > min).AsCte();
+        var pending = initial.Where(m => m.State == 0).AsCte();
+        var limited = pending.Where(m => m.Id < max).AsCte();
+        var rows = await limited.OrderBy(m => m.Id).Select(m => m.Id).ToListAsync();
         // end-snippet
         Assert.Equal(new[] { 2, 4 }, rows);
         await CaptureAsync(db, "dependent", 1);
@@ -56,18 +45,15 @@ public sealed class CteDocumentationTests
     {
         await using var db = await OpenAsync("independent");
         // snippet: independent
-        var query =
-            from pending in db.Messages.Where(m => m.State == 0).ToCte()
-            from processed in db.Messages.Where(m => m.State == 1).AsCte()
-            select (from p in pending
+        var pending = db.Messages.Where(m => m.State == 0).AsCte();
+        var processed = db.Messages.Where(m => m.State == 1).AsCte();
+        var query = from p in pending
                     join done in processed on p.Id equals done.Id + 1
                     orderby p.Id
-                    select new { p.Id, done.Text });
-
-        var rows = await ExecuteAsync(db, query.ToCteCommand(db),
-            r => (r.GetInt32(0), r.GetString(1)));
+                    select new { p.Id, done.Text };
+        var rows = await query.ToListAsync();
         // end-snippet
-        Assert.Equal(new[] { (4, "three") }, rows);
+        Assert.Equal(new[] { (4, "three") }, rows.Select(x => (x.Id, x.Text)));
         await CaptureAsync(db, "independent", 1);
     }
 
@@ -77,18 +63,15 @@ public sealed class CteDocumentationTests
     {
         await using var db = await OpenAsync("reuse");
         // snippet: reuse
-        var query =
-            from pending in db.Messages.Where(m => m.State == 0 && m.Id > 2).ToCte()
-            select (from left in pending
+        var pending = db.Messages.Where(m => m.State == 0 && m.Id > 2).AsCte();
+        var query = from left in pending
                     join right in pending on left.State equals right.State
                     where left.Id < right.Id
                     orderby left.Id, right.Id
-                    select new { LeftId = left.Id, RightId = right.Id });
-
-        var rows = await ExecuteAsync(db, query.ToCteCommand(db),
-            r => (r.GetInt32(0), r.GetInt32(1)));
+                    select new { LeftId = left.Id, RightId = right.Id };
+        var rows = await query.ToListAsync();
         // end-snippet
-        Assert.Equal(new[] { (4, 5) }, rows);
+        Assert.Equal(new[] { (4, 5) }, rows.Select(x => (x.LeftId, x.RightId)));
         await CaptureAsync(db, "reuse", 1);
     }
 
@@ -98,21 +81,18 @@ public sealed class CteDocumentationTests
     {
         await using var db = await OpenAsync("aggregate");
         // snippet: aggregate
-        var query =
-            from messages in db.Messages.ToCte()
-            select messages.GroupBy(m => m.State)
-                .OrderBy(g => g.Key)
-                .Select(g => new
-                {
-                    State = g.Key,
-                    Count = g.Count(),
-                    AverageId = g.Average(m => m.Id)
-                });
-
-        var rows = await ExecuteAsync(db, query.ToCteCommand(db),
-            r => (r.GetInt32(0), r.GetInt32(1), r.GetDouble(2)));
+        var messages = db.Messages.AsCte();
+        var rows = await messages.GroupBy(m => m.State)
+            .OrderBy(g => g.Key)
+            .Select(g => new
+            {
+                State = g.Key,
+                Count = g.Count(),
+                AverageId = g.Average(m => m.Id)
+            }).ToListAsync();
         // end-snippet
-        Assert.Equal(new[] { (0, 4, 3d), (1, 1, 3d) }, rows);
+        Assert.Equal(new[] { (0, 4, 3d), (1, 1, 3d) },
+            rows.Select(x => (x.State, x.Count, x.AverageId)));
         await CaptureAsync(db, "aggregate", 1);
     }
 
@@ -122,14 +102,11 @@ public sealed class CteDocumentationTests
     {
         await using var db = await OpenAsync("union");
         // snippet: union
-        var query =
-            from early in db.Messages.Where(m => m.Id <= 3).ToCte()
-            from pending in db.Messages.Where(m => m.State == 0).AsCte()
-            select early.Select(m => m.Id)
-                .Union(pending.Select(m => m.Id))
-                .OrderBy(id => id).Select(id => id);
-
-        var rows = await ExecuteAsync(db, query.ToCteCommand(db), r => r.GetInt32(0));
+        var early = db.Messages.Where(m => m.Id <= 3).AsCte();
+        var pending = db.Messages.Where(m => m.State == 0).AsCte();
+        var rows = await early.Select(m => m.Id)
+            .Union(pending.Select(m => m.Id))
+            .OrderBy(id => id).ToListAsync();
         // end-snippet
         Assert.Equal(new[] { 1, 2, 3, 4, 5 }, rows);
         await CaptureAsync(db, "union", 1);
@@ -137,20 +114,19 @@ public sealed class CteDocumentationTests
 
     [PostgresFact]
     [Trait("Category", "PostgreSQL")]
-    public async Task Continuation_and_parameter_changes()
+    public async Task Parameter_changes()
     {
         await using var db = await OpenAsync("parameters");
         // snippet: parameters
         var state = 1;
-        var query = db.Messages.ToCte(messages =>
-            messages.Where(m => m.State == state).AsCte(filtered =>
-                filtered.OrderBy(m => m.Id).Select(m => m.Id).Consume()));
+        var query = db.Messages.Where(m => m.State == state).AsCte()
+            .OrderBy(m => m.Id).Select(m => m.Id);
 
-        var first = await ExecuteAsync(db, query.ToCteCommand(db), r => r.GetInt32(0));
+        var first = await query.ToListAsync();
         state = 0;
-        var second = await ExecuteAsync(db, query.ToCteCommand(db), r => r.GetInt32(0));
+        var second = await query.ToListAsync();
         state = 99;
-        var empty = await ExecuteAsync(db, query.ToCteCommand(db), r => r.GetInt32(0));
+        var empty = await query.ToListAsync();
         // end-snippet
         Assert.Equal(new[] { 3 }, first);
         Assert.Equal(new[] { 1, 2, 4, 5 }, second);
@@ -160,36 +136,19 @@ public sealed class CteDocumentationTests
 
     [PostgresFact]
     [Trait("Category", "PostgreSQL")]
-    public async Task Consumer_can_reference_earlier_definition()
+    public async Task Only_reachable_definitions_are_emitted()
     {
         await using var db = await OpenAsync("earlier");
         // snippet: earlier
-        var query =
-            from all in db.Messages.ToCte()
-            from pending in all.Where(m => m.State == 0).AsCte()
-            select all.OrderBy(m => m.Id).Select(m => m.Id);
-
-        var rows = await ExecuteAsync(db, query.ToCteCommand(db), r => r.GetInt32(0));
+        var all = db.Messages.AsCte();
+        var unused = all.Where(m => m.State == 0).AsCte();
+        // The unused expression does not participate in the final query.
+        var rows = await all.OrderBy(m => m.Id).Select(m => m.Id).ToListAsync();
         // end-snippet
         Assert.Equal(new[] { 1, 2, 3, 4, 5 }, rows);
+        Assert.NotNull(unused);
         await CaptureAsync(db, "earlier", 1);
     }
-
-    // snippet: execution-helper
-    private static async Task<T[]> ExecuteAsync<T>(DbContext db, CteCommand command,
-        Func<DbDataReader, T> read)
-    {
-        var args = new RelationalCommandParameterObject(
-            db.GetService<IRelationalConnection>(), command.ParameterValues,
-            readerColumns: null, context: db,
-            logger: db.GetService<IRelationalCommandDiagnosticsLogger>());
-        await using var reader = await command.Command.ExecuteReaderAsync(args, CancellationToken.None);
-        var rows = new List<T>();
-        while (await reader.ReadAsync())
-            rows.Add(read(reader.DbDataReader));
-        return rows.ToArray();
-    }
-    // end-snippet
 
     private static string? OutputDirectory => Environment.GetEnvironmentVariable("POSTGRES_CTE_DOCS_DIRECTORY");
 
@@ -276,6 +235,8 @@ public sealed class CteDocumentationTests
             if (entries.Count >= expectedExecutions)
             {
                 Assert.Equal(expectedExecutions, entries.Count);
+                if (id is "reuse" or "earlier")
+                    Assert.All(entries, entry => Assert.DoesNotContain("__ef_cte_1 AS (", entry.Sql));
                 if (id == "parameters")
                 {
                     Assert.All(entries, entry => Assert.Contains("$1", entry.Sql));
