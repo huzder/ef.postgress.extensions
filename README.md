@@ -1,53 +1,58 @@
 # ef.postgress.extensions
 
-Typed PostgreSQL query composition for EF-style LINQ sources. This revision builds
-expression trees; it does not translate or execute SQL yet. The original source
-provider is not used to execute PostgreSQL-specific operations.
+Expression-only PostgreSQL query composition. SQL translation and execution
+are not implemented yet.
 
-## CTE composition
+## Block grammar
+
+```text
+RootTableExpressionQueryable     WITH cte AS (...),
+  TableExpressionQueryable       subcte AS (...),
+    TableExpressionQueryable     another AS (...)
+      TableExpressionConsumerQueryable  SELECT ... / final SQL
+
+SourceModifiedQueryable          independent SQL source modification scope
+```
+
+The root and CTE definitions are not IQueryable sources. Their quoted
+continuations receive an ordinary IQueryable representing a CTE reference.
+Only a sub-CTE or a consumer is a valid continuation. A root cannot be nested
+in a block. A consumer closes a block, not a LINQ projection or source modifier.
 
 ```csharp
 var query = db.Messages.ToCte(messages =>
     messages.Where(m => m.State == 0).AsCte(pending =>
-        from message in pending
-        select message.ForUpdate()));
+        (from message in pending
+         select message.Id).Consume()));
 ```
 
-`ToCte` marks a root; `AsCte` marks a CTE stage. Continuations are quoted
-expressions over typed CTE facades, so a nested continuation can capture
-an earlier CTE parameter. LINQ operators remain in the expression tree.
-`query.Expression` is the input to a future translator.
+The final query can be arbitrary and need not read the last CTE.
+`Consume()` explicitly marks the boundary. `query.Expression` is the input
+to the future translator. The root is intentionally not IQueryable; normal
+LINQ belongs inside the block, before Consume.
 
-## Row locking
+## Source modifications
 
 ```csharp
 var locked = db.Messages.Where(m => m.State == 0).AsForUpdate();
 
-var projectedLock = db.Messages.ToCte(messages =>
-    from message in messages
-    select message.ForUpdate());
-```
+var query = db.Messages.ToCte(messages =>
+    messages.Select(message => message.ForUpdate()).AsCte(locked =>
+        locked.Consume()));
 
-`ForUpdate` is a row marker inside an expression; `AsForUpdate` marks a
-query. Neither acquires locks before SQL translation and execution.
-
-## RETURNING
-
-```csharp
 var updated = db.Messages.Where(m => m.State == 0)
     .AsReturningUpdate(set => set.Set(m => m.State, m => 1));
-
-var result = from row in updated
-             select new { row.Updated.Id, PreviousState = row.Prev.State };
 
 var inserted = source.AsReturningInsert(db.Messages,
     item => new Message { Id = item.Id, State = 0 });
 ```
 
-Setter chains are expression-only. The update result exposes updated and
-previous row images. Their SQL implementation and PostgreSQL version
-compatibility are translator responsibilities. Insert takes an explicit
-target and a source-to-entity projection.
+AsForUpdate, AsReturningUpdate and AsReturningInsert return
+SourceModifiedQueryable, not a CTE continuation. Ordinary LINQ over them
+produces ordinary QueryableBuilder nodes and retains the marker in the tree.
+ForUpdate is a row marker inside an expression. A modified source can become
+a CTE definition or be explicitly consumed. Setter chains are quoted, and
+the translator must implement SQL generation and old/new row image semantics.
 
 ## Build
 
@@ -55,6 +60,5 @@ target and a source-to-entity projection.
 dotnet test ef.postgress.extensions.slnx
 ```
 
-Requires the .NET 10 SDK. Enumeration and scalar execution intentionally
-throw until the PostgreSQL translator/execution layer is implemented.
-No EF Core package or PostgreSQL connection is required for composition tests.
+.NET 10 SDK. Tests verify expression composition and facade boundaries.
+Enumeration and scalar execution are intentionally unsupported.

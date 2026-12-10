@@ -2,55 +2,73 @@ using System.Linq.Expressions;
 
 namespace ef.postgress.extensions;
 
-public class TableExpressionConsumerQueryable<T> : QueryableBuilder<T>
+// The continuation grammar of one WITH block:
+// continuation := sub-CTE continuation | consumer
+// Neither a root nor an ordinary SQL source is a continuation.
+public abstract class TableExpressionContinuation<T>
 {
-    internal TableExpressionConsumerQueryable(Expression expression) : base(expression)
-    {
-    }
+    internal TableExpressionContinuation(MethodCallExpression expression)
+        => Expression = expression;
+
+    public MethodCallExpression Expression { get; }
 }
 
-public class TableExpressionQueryable<T> : TableExpressionConsumerQueryable<T>
+// Closes the WITH block with an arbitrary SQL query. This is a boundary
+// marker, not an IQueryable or a source modifier.
+public sealed class TableExpressionConsumerQueryable<T> : TableExpressionContinuation<T>
 {
-    internal TableExpressionQueryable(Expression expression) : base(expression)
-    {
-    }
+    internal TableExpressionConsumerQueryable(IQueryable<T> source, MethodCallExpression expression)
+        : base(expression) => Source = source;
 
-    // Identity projection for consuming a CTE in its continuation.
-    public TableExpressionConsumerQueryable<T> Select() => this;
-
-    public TableExpressionConsumerQueryable<TOut> Select<TOut>(Expression<Func<T, TOut>> query)
-        => (TableExpressionConsumerQueryable<TOut>)Queryable.Select(this, query);
+    public IQueryable<T> Source { get; }
 }
 
-public class TableExpressionQueryable<TIn, TOut> : TableExpressionQueryable<TOut>
+// Appends one definition to an already open WITH block.
+public sealed class TableExpressionQueryable<TIn, TOut> : TableExpressionContinuation<TOut>
 {
-    public TableExpressionQueryable(
-        IQueryable<TIn> source,
-        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup)
-        : this(source, setup, root: false)
-    {
-    }
-
     internal TableExpressionQueryable(
         IQueryable<TIn> source,
-        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup,
-        bool root)
-        : base(Extensions.CteCall(source, setup, root))
+        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
+        : base(Extensions.SubCall(source, setup))
     {
         Source = source;
         Setup = setup;
     }
 
     public IQueryable<TIn> Source { get; }
-    public Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> Setup { get; }
+    public Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> Setup { get; }
 }
 
-public class RootTableExpressionQueryable<TIn, TOut> : TableExpressionQueryable<TIn, TOut>
+// Opens a WITH block. Deliberately not a continuation, not a sub-CTE,
+// and not IQueryable: it cannot be supplied as another definition's source.
+public sealed class RootTableExpressionQueryable<TIn, TOut>
 {
-    public RootTableExpressionQueryable(
-        IQueryable<TIn> queryable,
-        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup)
-        : base(queryable, setup, root: true)
+    internal RootTableExpressionQueryable(
+        IQueryable<TIn> source,
+        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
     {
+        Expression = Extensions.RootCall(source, setup);
+        Source = source;
+        Setup = setup;
+    }
+
+    public IQueryable<TIn> Source { get; }
+    public Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> Setup { get; }
+    public MethodCallExpression Expression { get; }
+}
+
+// The types exclude roots as continuations. Also reject a root hidden
+// inside a source/selector of the same block (e.g. in a projection).
+internal sealed class CteBoundary : ExpressionVisitor
+{
+    internal static void Validate(Expression expression) => new CteBoundary().Visit(expression);
+
+    protected override Expression VisitMethodCall(MethodCallExpression node)
+    {
+        if (node.Method.DeclaringType == typeof(Extensions)
+            && node.Method.Name == nameof(Extensions.ToCte))
+            throw new ArgumentException("A WITH block cannot contain another root CTE.");
+
+        return base.VisitMethodCall(node);
     }
 }

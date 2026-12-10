@@ -34,7 +34,7 @@ internal sealed class ExpressionQueryProvider : IQueryProvider
     internal static ExpressionQueryProvider Instance { get; } = new();
 
     public IQueryable<TElement> CreateQuery<TElement>(Expression expression)
-        => new TableExpressionConsumerQueryable<TElement>(expression);
+        => new QueryableBuilder<TElement>(expression);
 
     public IQueryable CreateQuery(Expression expression)
     {
@@ -45,7 +45,7 @@ internal sealed class ExpressionQueryProvider : IQueryProvider
             .Distinct()
             .Single();
 
-        var facade = typeof(TableExpressionConsumerQueryable<>).MakeGenericType(elementType);
+        var facade = typeof(QueryableBuilder<>).MakeGenericType(elementType);
         return (IQueryable)Activator.CreateInstance(
             facade, BindingFlags.Instance | BindingFlags.NonPublic, null,
             new object[] { expression }, null)!;

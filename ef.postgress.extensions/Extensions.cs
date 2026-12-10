@@ -1,5 +1,4 @@
 using System.Linq.Expressions;
-using System.Reflection;
 
 namespace ef.postgress.extensions;
 
@@ -7,27 +6,45 @@ public static class Extensions
 {
     public static RootTableExpressionQueryable<TIn, TOut> ToCte<TIn, TOut>(
         this IQueryable<TIn> query,
-        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup)
+        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
         => new(query, setup);
 
     public static TableExpressionQueryable<TIn, TOut> AsCte<TIn, TOut>(
         this IQueryable<TIn> query,
-        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup)
+        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
         => new(query, setup);
 
-    internal static MethodCallExpression CteCall<TIn, TOut>(
+    // The only explicit boundary between CTE definitions and the final SQL.
+    public static TableExpressionConsumerQueryable<T> Consume<T>(this IQueryable<T> query)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var method = ((Func<IQueryable<T>, TableExpressionConsumerQueryable<T>>)Consume<T>).Method;
+        return new(query, Expression.Call(method, query.Expression));
+    }
+
+    internal static MethodCallExpression RootCall<TIn, TOut>(
         IQueryable<TIn> query,
-        Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>> setup,
-        bool root)
+        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
     {
         ArgumentNullException.ThrowIfNull(query);
         ArgumentNullException.ThrowIfNull(setup);
-        MethodInfo method = root
-            ? ((Func<IQueryable<TIn>, Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>>,
-                RootTableExpressionQueryable<TIn, TOut>>)ToCte<TIn, TOut>).Method
-            : ((Func<IQueryable<TIn>, Expression<Func<TableExpressionQueryable<TIn>, IQueryable<TOut>>>,
-                TableExpressionQueryable<TIn, TOut>>)AsCte<TIn, TOut>).Method;
+        CteBoundary.Validate(query.Expression);
+        CteBoundary.Validate(setup);
+        var method = ((Func<IQueryable<TIn>, Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>>,
+            RootTableExpressionQueryable<TIn, TOut>>)ToCte<TIn, TOut>).Method;
+        return Expression.Call(method, query.Expression, Expression.Quote(setup));
+    }
 
+    internal static MethodCallExpression SubCall<TIn, TOut>(
+        IQueryable<TIn> query,
+        Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>> setup)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        ArgumentNullException.ThrowIfNull(setup);
+        CteBoundary.Validate(query.Expression);
+        CteBoundary.Validate(setup);
+        var method = ((Func<IQueryable<TIn>, Expression<Func<IQueryable<TIn>, TableExpressionContinuation<TOut>>>,
+            TableExpressionQueryable<TIn, TOut>>)AsCte<TIn, TOut>).Method;
         return Expression.Call(method, query.Expression, Expression.Quote(setup));
     }
 
@@ -64,11 +81,5 @@ public static class Extensions
         var method = ((Func<IQueryable<TSource>, IQueryable<TEntity>, Expression<Func<TSource, TEntity>>,
             SourceModifiedQueryable<TEntity>>)AsReturningInsert<TSource, TEntity>).Method;
         return new(Expression.Call(method, query.Expression, target.Expression, Expression.Quote(values)));
-    }
-}
-public class SourceModifiedQueryable<T> : QueryableBuilder<T>
-{
-    internal SourceModifiedQueryable(Expression expression) : base(expression)
-    {
     }
 }
