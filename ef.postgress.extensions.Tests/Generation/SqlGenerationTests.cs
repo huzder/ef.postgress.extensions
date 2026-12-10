@@ -164,7 +164,7 @@ public class SqlGenerationTests
 
     private static TestContext CreateContext() => new(new DbContextOptionsBuilder<TestContext>()
         .UseNpgsql("Host=localhost;Database=draft;Username=draft;Password=draft")
-        .ReplaceService<IQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>()
+        .UsePostgresExtensions()
         .Options);
 
     private sealed class TestContext(DbContextOptions<TestContext> options) : DbContext(options)

@@ -81,7 +81,7 @@ internal sealed class CteCommandTranslator(DbContext context)
         var block = new WithBlockExpression(definitions, new CteConsumerExpression(final));
         var generator = context.GetService<IQuerySqlGeneratorFactory>().Create();
         if (generator is not PostgresQuerySqlGenerator)
-            throw new InvalidOperationException("Register PostgresQuerySqlGeneratorFactory with ReplaceService.");
+            throw new InvalidOperationException("Enable PostgresExtensions in the DbContext options with UsePostgresExtensions().");
 
         var command = generator.GetCommand(block);
         return new CteCommand(command, new ReadOnlyDictionary<string, object?>(parameters));

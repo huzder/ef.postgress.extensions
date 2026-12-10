@@ -68,8 +68,7 @@ Enumeration and scalar execution are intentionally unsupported.
 The Generation namespace contains a first, isolated SQL AST extension for
 Npgsql EF providers 9–11. The CTE facade can be translated via ToCteCommand(context).
 
-Register the generator with
-`ReplaceService<IQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>()`.
+Enable the package once in the DbContext options (see DI registration below).
 Call the factory's `Create().GetCommand(sqlTree)` with an already-translated
 SQL tree. Standard EF SelectExpression, ColumnExpression and SqlParameterExpression
 nodes are rendered by Npgsql, including parameter registration in one command.
@@ -97,7 +96,7 @@ var command = query.ToCteCommand(db);
 // command.ParameterValues: EF-extracted values for the relational command
 ```
 
-Register the generator as shown above. Both continuation syntax and query
+Enable the package as shown below. Both continuation syntax and query
 syntax use the same translator. The outer query syntax builds CTE definitions,
 while the final select produces an ordinary relational query.
 
@@ -157,3 +156,37 @@ explicitly and treat restore warnings about incompatible dependencies as errors.
 Packages are CI artifacts, not published to NuGet.org. Internal EF/Npgsql
 APIs can change even in patches; the ranges are compatibility bounds, not
 a claim that every future patch has been tested.
+
+## DI registration
+
+Enable the extension when configuring Npgsql:
+
+```csharp
+using ef.postgress.extensions;
+
+services.AddDbContext<AppDbContext>(options =>
+    options.UseNpgsql(connectionString, pg => pg.UsePostgresExtensions()));
+```
+
+Alternatively use `options.UseNpgsql(connectionString).UsePostgresExtensions()`.
+The same options API works with `AddDbContextPool`, `AddDbContextFactory` and
+`OnConfiguring`. The extension registers the singleton SQL generator factory
+in EF's internal service provider, not the application's DI container.
+It is idempotent, does not change unconfigured contexts, and does not replace
+the Npgsql provider itself. Installing the NuGet alone does not globally
+activate the extension.
+
+If you explicitly supply an EF internal service provider:
+
+```csharp
+var efServices = new ServiceCollection()
+    .AddEntityFrameworkPostgresExtensions()
+    .BuildServiceProvider();
+
+options.UseNpgsql(connectionString)
+    .UsePostgresExtensions()
+    .UseInternalServiceProvider(efServices);
+```
+
+The caller owns that service provider and its lifetime. A third-party custom
+SQL generator factory is not automatically composable with this extension.

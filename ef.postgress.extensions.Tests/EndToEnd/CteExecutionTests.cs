@@ -93,7 +93,7 @@ public class CteExecutionTests
             ?? throw new InvalidOperationException("PostgreSQL E2E connection is missing.");
         var db = new TestContext(new DbContextOptionsBuilder<TestContext>()
             .UseNpgsql(connectionString)
-            .ReplaceService<IQuerySqlGeneratorFactory, PostgresQuerySqlGeneratorFactory>()
+            .UsePostgresExtensions()
             .Options);
         try
         {
