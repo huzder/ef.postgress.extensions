@@ -88,6 +88,58 @@ public class CteExecutionTests
         Assert.Same(entity, db.Messages.Local.Single(m => m.Id == 1));
     }
 
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Custom_Roots_Are_NonReducible_And_Keep_Captured_Set_Values()
+    {
+        await using var db = await OpenSeededContext();
+        var id = 1;
+        var increment = 2;
+        var source = db.Messages.Where(m => m.Id == id).AsCte();
+        var query = source.AsReturningUpdateNew(set =>
+            set.Set(m => m.State, m => m.State + increment));
+
+        foreach (var expression in new[] { source.Expression, query.Expression,
+                     db.Messages.AsForUpdate().Expression, db.Messages.AsReturningDelete().Expression,
+                     db.Messages.AsReturningInsert(db.Messages, m => new Message { Id = m.Id + 100 }).Expression })
+        {
+            var root = Assert.IsAssignableFrom<QueryRootExpression>(expression);
+            Assert.False(root.CanReduce);
+            Assert.Same(((IQueryable<Message>)db.Messages).Provider, root.QueryProvider);
+            var detached = Assert.IsAssignableFrom<QueryRootExpression>(root.DetachQueryProvider());
+            Assert.Null(detached.QueryProvider);
+            Assert.Equal(root, detached);
+            Assert.Equal(root.GetHashCode(), detached.GetHashCode());
+        }
+
+        // The same mutation root must extract the new predicate and SET value
+        // on each execution, even though its compiled query shape is reusable.
+        var first = Assert.Single(await query.ToListAsync());
+        Assert.Equal((1, 2), (first.Id, first.State));
+        id = 2;
+        increment = 3;
+        var second = Assert.Single(await query.ToListAsync());
+        Assert.Equal((2, 3), (second.Id, second.State));
+        Assert.Equal(new[] { 2, 3 }, await db.Messages.AsNoTracking()
+            .Where(m => m.Id <= 2).OrderBy(m => m.Id).Select(m => m.State).ToArrayAsync());
+    }
+
+    [Fact]
+    public void Root_Equality_Distinguishes_Semantics_Without_Reflection()
+    {
+        using var db = new TestContext(new DbContextOptionsBuilder<TestContext>()
+            .UseNpgsql("Host=localhost;Database=unused;Username=unused;Password=unused")
+            .UsePostgresExtensions().Options);
+
+        var source = db.Messages.Where(m => m.Id > 1);
+        Assert.Equal(source.AsCte().Expression, source.AsCte().Expression);
+        Assert.NotEqual(source.AsCte().Expression, source.Where(m => m.Id < 4).AsCte().Expression);
+        Assert.Equal(source.AsForUpdate().Expression, source.AsForUpdate().Expression);
+        Assert.NotEqual(source.AsForUpdate().Expression, source.AsForShare().Expression);
+        Assert.NotEqual(source.AsForUpdate().Expression, source.AsForUpdate(RowLockWait.SkipLocked).Expression);
+        Assert.NotEqual(source.AsReturningDelete().Expression, source.AsReturningDelete().Expression);
+    }
+
     private static async Task<TestContext> OpenSeededContext()
     {
         var connectionString = Environment.GetEnvironmentVariable(PostgresFactAttribute.ConnectionVariable)

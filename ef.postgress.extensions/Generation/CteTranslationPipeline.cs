@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
+using ef.postgress.extensions.Syntax;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
@@ -25,64 +26,64 @@ public sealed class CtePreprocessorFactory(
         : RelationalQueryTranslationPreprocessor(dependencies, relationalDependencies, context)
     {
         public override Expression Process(Expression query)
-            => base.Process(new NameDefinitions(context.Model).Visit(query)!);
+        {
+            var roots = new PrepareRoots(context.Model, Preprocess);
+            return Preprocess(roots.Visit(query)!);
+        }
+
+        private Expression Preprocess(Expression query) => base.Process(query);
     }
 
-    private sealed class NameDefinitions(Microsoft.EntityFrameworkCore.Metadata.IModel model) : ExpressionVisitor
+    private sealed class PrepareRoots(Microsoft.EntityFrameworkCore.Metadata.IModel model,
+        Func<Expression, Expression> preprocess) : ExpressionVisitor
     {
         private readonly Dictionary<Expression, string> definitions = new(ExpressionEqualityComparer.Instance);
 
+        private string Name(Expression node)
+        {
+            if (!definitions.TryGetValue(node, out var name))
+            {
+                name = $"__ef_cte_{definitions.Count}";
+                definitions.Add(node, name);
+            }
+            return name;
+        }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            if (node is not PostgresQueryRoot root)
+                return base.VisitExtension(node);
+
+            var source = Visit(root.Source)!;
+            var operands = root.Operands.Select(e => Visit(e)!).ToArray();
+            // Dependencies have already been named. Compose the inner query
+            // with ordinary EF preprocessing, then expose an opaque root.
+            return root.Prepare(model, source, operands, Name, preprocess);
+        }
+
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            // Lower identity row-lock projections before navigation expansion.
+            // Quoted shorthand arrives as a CLR call, not as an executed
+            // extension. Normalize it directly to a prepared root.
             if (node.Method.DeclaringType == typeof(Queryable) && node.Method.Name == nameof(Queryable.Select)
                 && node.Arguments[1] is UnaryExpression { Operand: LambdaExpression selector }
                 && selector.Parameters.Count == 1
                 && selector.Body is MethodCallExpression rowMarker
                 && RowLockMarker.TryGetRowMode(rowMarker, out var mode)
                 && ReferenceEquals(rowMarker.Arguments[0], selector.Parameters[0]))
-                return RowLockMarker.Call(Visit(node.Arguments[0])!, selector.ReturnType, mode, RowLockWait.Wait);
+                return new RowLockQueryExpression(preprocess(Visit(node.Arguments[0])!),
+                    selector.ReturnType, mode, RowLockWait.Wait);
             if (RowLockMarker.TryGetRowMode(node, out _))
                 throw RowLockMarker.Untranslated();
 
-            var modification = DmlLowering.TryGetBuilder(node, out var builder);
-            if (!modification && !Extensions.IsCteMarker(node))
-                return base.VisitMethodCall(node);
+            if (node.Method.DeclaringType == typeof(Extensions)
+                && node.Method.Name == nameof(Extensions.AsCte) && node.Arguments.Count == 1)
+                return new CteQueryExpression(preprocess(Visit(node.Arguments[0])!),
+                    node.Method.GetGenericArguments()[0], Name(node));
 
-            var source = Visit(node.Arguments[0])!;
-            if (!definitions.TryGetValue(node, out var name))
-            {
-                name = $"__ef_cte_{definitions.Count}";
-                definitions.Add(node, name);
-            }
-            if (modification)
-                return builder.Lower(node, model, source, name);
-
-            // Ordinary AsCte calls already carry the compiler-closed marker.
-            // The fallback is only for an AsCte call written inside a quoted lambda.
-            var method = CteMarker.IsMarker(node)
-                ? node.Method : CteMarker.Method.MakeGenericMethod(node.Method.GetGenericArguments());
-            return Expression.Call(method, source, Expression.Constant(name));
+            return base.VisitMethodCall(node);
         }
     }
-}
-
-internal static class CteMarker
-{
-    internal static readonly System.Reflection.MethodInfo Method =
-        ((Func<IQueryable<int>, string, IQueryable<int>>)Named<int>).Method.GetGenericMethodDefinition();
-
-    // Navigation expansion preserves unknown generic query operators with
-    // one IQueryable input and non-lambda scalar arguments.
-    internal static bool IsMarker(MethodCallExpression call)
-        => call.Method.IsGenericMethod && call.Method.GetGenericMethodDefinition() == Method;
-
-    internal static MethodCallExpression Create<T>(Expression source)
-        => Expression.Call(((Func<IQueryable<T>, string, IQueryable<T>>)Named<T>).Method,
-            source, Expression.Constant(""));
-
-    private static IQueryable<T> Named<T>(IQueryable<T> query, [NotParameterized] string name)
-        => throw new InvalidOperationException("An internal CTE marker must be translated by EF.");
 }
 
 // Keep the complete CTE body in a standard EF SelectExpression until the SQL
@@ -110,64 +111,71 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
     protected override QueryableMethodTranslatingExpressionVisitor CreateSubqueryVisitor()
         => new CteTranslatingVisitor(this);
 
-    protected override Expression VisitMethodCall(MethodCallExpression node)
+    protected override Expression VisitExtension(Expression node)
+        => node is RelationalQuerySyntax syntax ? syntax.Accept(this) : base.VisitExtension(node);
+
+    internal ShapedQueryExpression TranslateCte(CteQueryExpression syntax)
+        => TranslateBoundary(syntax.Source, new Dictionary<string, IAnnotation>(StringComparer.Ordinal)
+        {
+            [AnnotationName] = new Annotation(AnnotationName, syntax.Name)
+        });
+
+    internal ShapedQueryExpression TranslateDeleteReturning(DeleteReturningQueryExpression syntax)
+        => TranslateReturning(syntax, DmlOperation.Delete);
+
+    internal ShapedQueryExpression TranslateInsertReturning(InsertReturningQueryExpression syntax)
+        => TranslateReturning(syntax, DmlOperation.Insert);
+
+    internal ShapedQueryExpression TranslateUpdateReturning(UpdateReturningQueryExpression syntax)
+        => TranslateReturning(syntax, syntax.BothImages ? DmlOperation.Update : DmlOperation.UpdateNew);
+
+    private ShapedQueryExpression TranslateReturning(ReturningQueryExpression syntax, DmlOperation operation)
     {
-        var method = node.Method.IsGenericMethod ? node.Method.GetGenericMethodDefinition() : node.Method;
-        var modification = method == DmlMarkers.NamedMethod;
-        var rowLock = method == RowLockMarker.Method;
-        if (!modification && !rowLock && method != CteMarker.Method)
-            return base.VisitMethodCall(node);
+        var entity = compilation.Model.FindEntityType(syntax.Entity)
+            ?? throw new InvalidOperationException("Missing RETURNING entity metadata.");
+        var annotations = new Dictionary<string, IAnnotation>(StringComparer.Ordinal)
+        {
+            [AnnotationName] = new Annotation(AnnotationName, syntax.Name),
+            [DmlLowering.OperationAnnotation] = new Annotation(DmlLowering.OperationAnnotation, operation),
+            [DmlLowering.TableAnnotation] = new Annotation(DmlLowering.TableAnnotation, entity.GetTableName())
+        };
+        if (entity.GetSchema() is string schema)
+            annotations[DmlLowering.SchemaAnnotation] = new Annotation(DmlLowering.SchemaAnnotation, schema);
+        return TranslateBoundary(syntax.Source, annotations);
+    }
 
-        string? name = null;
-        if (!rowLock)
-            name = node.Arguments[1] is ConstantExpression { Value: string cteName }
-                ? cteName : throw new InvalidOperationException("Expected a named CTE marker.");
+    internal ShapedQueryExpression TranslateRowLock(RowLockQueryExpression syntax)
+        => TranslateBoundary(syntax.Source, new Dictionary<string, IAnnotation>(StringComparer.Ordinal)
+        {
+            [RowLockMarker.ModeAnnotation] = new Annotation(RowLockMarker.ModeAnnotation, (int)syntax.Mode),
+            [RowLockMarker.WaitAnnotation] = new Annotation(RowLockMarker.WaitAnnotation, (int)syntax.Wait)
+        }, rowLock: true);
 
-        // Descend first: dependencies are assigned names before their consumers.
-        if (Visit(node.Arguments[0]) is not ShapedQueryExpression shaped
+    // The relational primitive: preserve the EF shaper and create a local
+    // SELECT boundary. Operation-specific visitors only supply the semantics.
+    private ShapedQueryExpression TranslateBoundary(Expression source,
+        IReadOnlyDictionary<string, IAnnotation> metadata, bool rowLock = false)
+    {
+        if (Visit(source) is not ShapedQueryExpression shaped
             || shaped.QueryExpression is not SelectExpression select)
-            throw new NotSupportedException("AsCte requires a translatable relational SELECT.");
+            throw new NotSupportedException("PostgreSQL syntax requires a translatable relational SELECT.");
 
-        // Restrict locking to actual relational rows. In particular a CTE
-        // reference itself cannot be locked; put the marker before AsCte.
         if (rowLock && (select.IsDistinct || select.GroupBy.Count != 0 || select.Having is not null
             || select.Tables.Count == 0 || select.Tables[0] is not TableExpression
             || select.Tables.Skip(1).Any(t => t is not (InnerJoinExpression { Table: TableExpression }
                 or CrossJoinExpression { Table: TableExpression }) || t is JoinExpressionBase { IsPrunable: true })))
             throw new NotSupportedException("Row locking requires physical tables and optionally inner/cross joins; lock before AsCte, outer joins, grouping or set operations.");
 
-        // Pushdown normally removes ORDER BY without LIMIT/OFFSET. Retain it
-        // in a locked SELECT because it can determine lock acquisition order.
         var lockOrderings = rowLock ? select.Orderings.ToArray() : null;
-        // EF generates the projection bindings and unique aliases itself.
         select.PushdownIntoSubquery();
         var inner = (SelectExpression)select.Tables.Single();
         var annotations = inner.GetAnnotations().ToDictionary(a => a.Name, StringComparer.Ordinal);
-        if (rowLock)
-        {
-            annotations[RowLockMarker.ModeAnnotation] = new Annotation(RowLockMarker.ModeAnnotation,
-                (int)((ConstantExpression)node.Arguments[1]).Value!);
-            annotations[RowLockMarker.WaitAnnotation] = new Annotation(RowLockMarker.WaitAnnotation,
-                (int)((ConstantExpression)node.Arguments[2]).Value!);
-        }
-        else
-            annotations[AnnotationName] = new Annotation(AnnotationName, name);
-        if (modification)
-        {
-            var operation = (string)((ConstantExpression)node.Arguments[2]).Value!;
-            var entity = compilation.Model.FindEntityType((string)((ConstantExpression)node.Arguments[3]).Value!)!;
-            annotations[DmlLowering.OperationAnnotation] = new Annotation(DmlLowering.OperationAnnotation, operation);
-            annotations[DmlLowering.TableAnnotation] = new Annotation(DmlLowering.TableAnnotation, entity.GetTableName());
-            if (entity.GetSchema() is string schema)
-                annotations[DmlLowering.SchemaAnnotation] = new Annotation(DmlLowering.SchemaAnnotation, schema);
-        }
+        foreach (var (key, value) in metadata)
+            annotations[key] = value;
         var marked = new SelectExpression(inner.Alias, inner.Tables.ToList(), inner.Predicate,
             inner.GroupBy.ToList(), inner.Having, inner.Projection.ToList(), inner.IsDistinct,
             lockOrderings?.ToList() ?? inner.Orderings.ToList(), inner.Offset, inner.Limit, inner.Tags.ToHashSet(),
             annotations, compilation.SqlAliasManager, isMutable: false);
-
-        // VisitChildren updates the still-mutable outer SelectExpression in place
-        // on EF9+ without touching its shaper or private fields.
         new ReplaceTable(inner, marked).Visit(select);
         return shaped;
     }
