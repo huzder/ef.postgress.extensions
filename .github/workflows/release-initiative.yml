@@ -1,0 +1,30 @@
+name: Release issue planning
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-initiative-${{ github.event.release.id }}
+  cancel-in-progress: false
+
+jobs:
+  create-parent-issue:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Test release issue planning
+        run: python3 -m unittest discover -s scripts -p 'test_release_initiative.py'
+      - name: Create or resume the release parent issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release_initiative.py
