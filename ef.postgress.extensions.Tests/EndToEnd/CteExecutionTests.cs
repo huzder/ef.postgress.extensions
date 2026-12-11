@@ -149,6 +149,58 @@ public partial class CteExecutionTests
         Assert.NotEqual(source.AsReturningDelete().Expression, source.AsReturningDelete().Expression);
     }
 
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task DistinctBy_preserves_the_first_row_and_source_order_through_composition()
+    {
+        await using var db = await OpenSeededContext();
+        var ordered = db.Messages.OrderByDescending(m => m.Id);
+        var winners = ordered.DistinctBy(m => m.State);
+        var sql = winners.ToQueryString();
+        Assert.Contains("DISTINCT ON (", sql);
+        Assert.Equal(new[] { 5, 3 }, await winners.Select(m => m.Id).ToArrayAsync());
+        Assert.Equal(3, await winners.Skip(1).Select(m => m.Id).FirstAsync());
+        Assert.Equal(3, await winners.Where(m => m.Id < 5).Select(m => m.Id).SingleAsync());
+        Assert.Equal(5, (await ordered.Take(2).DistinctBy(m => m.State).SingleAsync()).Id);
+        Assert.Equal(5, (await ordered.DistinctBy(m => 0).SingleAsync()).Id);
+        Assert.Equal(2, await winners.AsCte().CountAsync());
+        Assert.Equal(new[] { 5, 3 }, await ordered.DistinctBy(m => m.State == 0 ? (int?)null : m.State)
+            .Select(m => m.Id).ToArrayAsync());
+
+        var minimum = 1;
+        var captured = ordered.Where(m => m.Id > minimum).DistinctBy(m => m.State);
+        Assert.Equal(2, await captured.CountAsync());
+        minimum = 3;
+        Assert.Equal(1, await captured.CountAsync());
+
+        var projected = db.Messages.Select(m => new { m.Id, m.State, Parity = m.Id % 2 });
+        var native = projected.OrderBy(x => x.Parity).ThenByDescending(x => x.State).ThenByDescending(x => x.Id)
+            .DistinctOn(x => new { x.State, x.Parity });
+        Assert.Equal(new[] { 4, 3, 5 }, await native.Select(x => x.Id).ToArrayAsync());
+        Assert.Throws<NotSupportedException>(() => projected.OrderBy(x => x.Parity).ThenBy(x => x.Id)
+            .DistinctOn(x => new { x.State, x.Parity }).ToQueryString());
+    }
+
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Native_and_grouped_first_select_the_same_rows_using_different_plans()
+    {
+        await using var db = await OpenSeededContext();
+        var native = db.Messages.OrderBy(m => m.State).ThenByDescending(m => m.Id).DistinctOn(m => m.State);
+        var grouped = db.Messages.GroupBy(m => m.State).Select(g => g.OrderByDescending(m => m.Id).First());
+        var expected = (await grouped.ToListAsync()).OrderBy(m => m.State).Select(m => m.Id);
+        Assert.Equal(expected, await native.Select(m => m.Id).ToArrayAsync());
+
+        async Task<string> Plan(IQueryable<Message> query)
+        {
+            await using var command = db.Database.GetDbConnection().CreateCommand();
+            command.CommandText = "EXPLAIN (FORMAT JSON) " + query.ToQueryString();
+            return (string)(await command.ExecuteScalarAsync())!;
+        }
+        Assert.Contains("\"Node Type\": \"Unique\"", await Plan(native));
+        Assert.Contains("\"Node Type\": \"WindowAgg\"", await Plan(grouped));
+    }
+
     private static async Task<TestContext> OpenSeededContext()
     {
         var connectionString = Environment.GetEnvironmentVariable(PostgresFactAttribute.ConnectionVariable)
