@@ -54,7 +54,7 @@ internal abstract class PostgresQueryRoot : QueryRootExpression
     }
 
     // EF's cache key comparer delegates extension-node equality to the node.
-    // Distinct mutations carry different identities; read roots are structural.
+    // Explicit definitions carry identity, and other read operators compare structurally.
     public sealed override bool Equals(object? obj)
     {
         if (ReferenceEquals(this, obj)) return true;
@@ -86,15 +86,27 @@ internal abstract class QuerySyntax<TResult>(IAsyncQueryProvider? provider,
     public sealed override Type Type => typeof(IQueryable<TResult>);
 }
 
-internal sealed class CteExpression<T>(IAsyncQueryProvider? provider, Expression source)
-    : QuerySyntax<T>(provider, source, [])
+internal interface ICteIdentity
 {
+    object Identity { get; }
+    Expression WithCacheSlot(int slot);
+}
+
+internal sealed class CteExpression<T>(IAsyncQueryProvider? provider, Expression source, CteMaterialization mode, object identity)
+    : QuerySyntax<T>(provider, source, []), ICteIdentity
+{
+    internal CteMaterialization Mode { get; } = mode;
+    public object Identity { get; } = identity;
+    protected override object SemanticKey => (Mode, Identity);
+
+    public Expression WithCacheSlot(int slot) => new CteExpression<T>(null, Source, Mode, slot);
+
     internal override PostgresQueryRoot Rebuild(IAsyncQueryProvider? provider, Expression source,
-        IReadOnlyList<Expression> operands) => new CteExpression<T>(provider, source);
+        IReadOnlyList<Expression> operands) => new CteExpression<T>(provider, source, Mode, Identity);
 
     internal override RelationalQuerySyntax Prepare(IModel model, Expression source,
         IReadOnlyList<Expression> operands, Func<Expression, string> name, Func<Expression, Expression> preprocess)
-        => new CteQueryExpression(preprocess(source), ElementType, name(this));
+        => new CteQueryExpression(preprocess(source), ElementType, name(this), Mode);
 }
 
 internal sealed class RowLockExpression<T>(IAsyncQueryProvider? provider,

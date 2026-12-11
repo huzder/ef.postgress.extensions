@@ -25,10 +25,11 @@ internal abstract class RelationalQuerySyntax(Expression source, Type elementTyp
     public sealed override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(this);
 }
 
-internal sealed class CteQueryExpression(Expression source, Type elementType, string name)
+internal sealed class CteQueryExpression(Expression source, Type elementType, string name, CteMaterialization mode)
     : RelationalQuerySyntax(source, elementType)
 {
     internal string Name { get; } = name;
+    internal CteMaterialization Mode { get; } = mode;
     internal override ShapedQueryExpression Accept(CteTranslatingVisitor visitor) => visitor.TranslateCte(this);
 }
 

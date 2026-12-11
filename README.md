@@ -44,10 +44,35 @@ is needed. EF owns query compilation, parameter extraction, caching and
 materialization. The translating visitor pushes marked queries down to
 ordinary SelectExpressions, the postprocessor preserves their projections,
 and the SQL generator hoists them in post-order into a single WITH scope.
-The preprocessor assigns deterministic names before navigation expansion;
-repeated structurally identical marker expressions reuse a definition. Only markers reachable from the executed expression participate.
-Independent but structurally identical definitions are also shared; volatile
-expressions requiring independent evaluation are not a supported contract.
+Each `AsCte()` definition gets a query-local SQL name. Reuse the returned
+`IQueryable` to reference that definition several times. Calling `AsCte`
+separately on the original source creates independent definitions, including
+when it reads a sequence or calls a volatile SQL function.
+
+```csharp
+var pending = db.Messages.Where(m => m.State == 0)
+    .AsCte(CteMaterialization.Materialized);
+```
+
+`Materialized` asks PostgreSQL to evaluate the CTE separately.
+`NotMaterialized` allows it to fold eligible reads into their consumers.
+`Default` leaves the choice to PostgreSQL. PostgreSQL still evaluates a
+multiply referenced volatile CTE once, even with `NOT MATERIALIZED`.
+
+To factor repeated embedded queries automatically, call `WithCteReuse()` on
+the consuming query. For example:
+
+```csharp
+var ids = db.Messages.Where(m => m.State == 0).Select(m => m.Id);
+var adjacent = db.Messages.Where(m => ids.Contains(m.Id) && ids.Contains(m.Id + 1))
+    .WithCteReuse();
+```
+
+Reuse recognizes identical uncorrelated filters and scalar projections over a
+mapped table with ordinary side-effect-free reads. Predicates can compare mapped
+properties, constants and parameters. Correlated predicates, raw SQL, function
+calls, paging, locks, mutations and entities with global filters keep their
+evaluation boundaries. Use explicit CTEs for more complex shapes.
 
 Nonrecursive uncorrelated SELECT and data-modifying CTEs and source-local row locking
 are supported. Recursive CTEs, split queries with shared scope, and automatic NativeAOT query

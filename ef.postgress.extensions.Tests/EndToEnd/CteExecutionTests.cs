@@ -18,7 +18,7 @@ public sealed class PostgresFactAttribute : FactAttribute
     }
 }
 
-public class CteExecutionTests
+public partial class CteExecutionTests
 {
     [PostgresFact]
     [Trait("Category", "PostgreSQL")]
@@ -132,7 +132,16 @@ public class CteExecutionTests
             .UsePostgresExtensions().Options);
 
         var source = db.Messages.Where(m => m.Id > 1);
-        Assert.Equal(source.AsCte().Expression, source.AsCte().Expression);
+        var first = source.AsCte();
+        var second = source.AsCte();
+        Assert.NotEqual(first.Expression, second.Expression);
+        var keys = db.GetService<ICompiledQueryCacheKeyGenerator>();
+        Assert.Equal(keys.GenerateCacheKey(first.Expression, false), keys.GenerateCacheKey(second.Expression, false));
+        Assert.NotEqual(keys.GenerateCacheKey(first.Concat(first).Expression, false),
+            keys.GenerateCacheKey(first.Concat(second).Expression, false));
+        Assert.Same(first, first.AsCte());
+        Assert.NotEqual(keys.GenerateCacheKey(first.Expression, false),
+            keys.GenerateCacheKey(source.AsCte(CteMaterialization.Materialized).Expression, false));
         Assert.NotEqual(source.AsCte().Expression, source.Where(m => m.Id < 4).AsCte().Expression);
         Assert.Equal(source.AsForUpdate().Expression, source.AsForUpdate().Expression);
         Assert.NotEqual(source.AsForUpdate().Expression, source.AsForShare().Expression);

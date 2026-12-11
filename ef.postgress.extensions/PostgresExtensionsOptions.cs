@@ -61,6 +61,8 @@ internal sealed class PostgresExtensionsOptionsExtension : IDbContextOptionsExte
 
     internal static void RegisterServices(IServiceCollection services)
     {
+        Replace<ICompiledQueryCacheKeyGenerator, NpgsqlCompiledQueryCacheKeyGenerator, CteCacheKeyGenerator>(
+            services, ServiceLifetime.Scoped);
         Replace<IQueryTranslationPreprocessorFactory, RelationalQueryTranslationPreprocessorFactory, CtePreprocessorFactory>(
             services, ServiceLifetime.Scoped);
         Replace<IRelationalSqlTranslatingExpressionVisitorFactory, NpgsqlSqlTranslatingExpressionVisitorFactory, DmlSqlTranslatingVisitorFactory>(
