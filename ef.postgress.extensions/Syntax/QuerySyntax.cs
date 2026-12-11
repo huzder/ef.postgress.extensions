@@ -98,18 +98,20 @@ internal sealed class CteExpression<T>(IAsyncQueryProvider? provider, Expression
 }
 
 internal sealed class RowLockExpression<T>(IAsyncQueryProvider? provider,
-    Expression source, RowLockMode mode, RowLockWait wait) : QuerySyntax<T>(provider, source, [])
+    Expression source, RowLockMode mode, RowLockWait wait, IReadOnlyList<Expression> targets)
+    : QuerySyntax<T>(provider, source, targets)
 {
     internal RowLockMode Mode { get; } = mode;
     internal RowLockWait Wait { get; } = wait;
     protected override object SemanticKey => (Mode, Wait);
 
     internal override PostgresQueryRoot Rebuild(IAsyncQueryProvider? provider, Expression source,
-        IReadOnlyList<Expression> operands) => new RowLockExpression<T>(provider, source, Mode, Wait);
+        IReadOnlyList<Expression> operands) => new RowLockExpression<T>(provider, source, Mode, Wait, operands);
 
     internal override RelationalQuerySyntax Prepare(IModel model, Expression source,
         IReadOnlyList<Expression> operands, Func<Expression, string> name, Func<Expression, Expression> preprocess)
-        => new RowLockQueryExpression(preprocess(source), ElementType, Mode, Wait);
+        => new RowLockQueryExpression(preprocess(source), ElementType, Mode, Wait,
+            operands.Count == 0 ? null : (LambdaExpression)((UnaryExpression)operands[0]).Operand);
 }
 
 internal abstract class ReturningExpression<TResult>(IAsyncQueryProvider? provider,

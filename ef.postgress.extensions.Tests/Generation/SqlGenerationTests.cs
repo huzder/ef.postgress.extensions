@@ -183,6 +183,40 @@ public class SqlGenerationTests
         Assert.Throws<NotSupportedException>(() => db.Messages.Distinct().AsForUpdate().ToQueryString());
     }
 
+    [Fact]
+    public void Row_lock_OF_binds_each_side_of_a_self_join()
+    {
+        using var db = CreateContext();
+        var joined = from a in db.Messages
+                     join b in db.Messages on a.Id + 1 equals b.Id
+                     select new { a, b };
+        Assert.Contains("FOR UPDATE OF m NOWAIT", joined.AsForUpdateOf(x => x.a, RowLockWait.NoWait).ToQueryString());
+        Assert.Contains("FOR SHARE OF m0 SKIP LOCKED", joined.AsForShareOf(x => x.b, RowLockWait.SkipLocked).ToQueryString());
+        Assert.Contains("FOR NO KEY UPDATE OF m, m0", joined.AsForNoKeyUpdateOf(x => new { x.b, x.a }).ToQueryString());
+        Assert.Contains("FOR KEY SHARE OF m0", joined.AsForKeyShareOf(x => x.b).AsCte().ToQueryString());
+        Assert.Throws<NotSupportedException>(() => joined.AsForUpdateOf(x => x.a.Id).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => db.Messages.AsCte().AsForUpdateOf(x => x).ToQueryString());
+    }
+
+    [Fact]
+    public void Outer_join_only_allows_locks_on_the_preserved_side()
+    {
+        using var db = CreateContext();
+        var joined = from a in db.Messages
+                     join b in db.Messages on a.Id + 1 equals b.Id into matches
+                     from b in matches.DefaultIfEmpty()
+                     select new { a, b };
+        Assert.Contains("FOR UPDATE OF m", joined.AsForUpdateOf(x => x.a).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => joined.AsForUpdateOf(x => x.b).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => joined.AsForShareOf(x => new { x.a, x.b }).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => joined.AsForUpdate().ToQueryString());
+#if !EFCORE9
+        var right = db.Messages.RightJoin(db.Messages, a => a.Id + 1, b => b.Id, (a, b) => new { a, b });
+        Assert.Contains("FOR KEY SHARE OF m0", right.AsForKeyShareOf(x => x.b).ToQueryString());
+        Assert.Throws<NotSupportedException>(() => right.AsForKeyShareOf(x => x.a).ToQueryString());
+#endif
+    }
+
     private static SelectExpression Select(
         IReadOnlyList<TableExpressionBase> tables, IReadOnlyList<ProjectionExpression> projections)
         => new(alias: null, tables: tables, predicate: null, groupBy: [], having: null,

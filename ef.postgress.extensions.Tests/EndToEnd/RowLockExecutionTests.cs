@@ -80,6 +80,49 @@ public sealed class RowLockExecutionTests
         }
     }
 
+    [PostgresFact]
+    [Trait("Category", "PostgreSQL")]
+    public async Task Joined_lock_leaves_the_other_alias_available_until_the_transaction_ends()
+    {
+        var cs = Environment.GetEnvironmentVariable(PostgresFactAttribute.ConnectionVariable)!;
+        await using var owner = Open(cs);
+        await using var other = Open(cs);
+        await owner.Database.ExecuteSqlRawAsync("""
+            CREATE TABLE row_lock_e2e_messages (id integer PRIMARY KEY);
+            INSERT INTO row_lock_e2e_messages VALUES (1), (2);
+            """);
+        try
+        {
+            var pair = from a in owner.Messages.Where(x => x.Id == 1)
+                       join b in owner.Messages on a.Id + 1 equals b.Id into matches
+                       from b in matches.DefaultIfEmpty()
+                       select new { a, b };
+            var candidates = other.Messages.OrderBy(x => x.Id).AsForUpdate(RowLockWait.SkipLocked).Select(x => x.Id);
+            await using (var tx = await owner.Database.BeginTransactionAsync())
+            {
+                Assert.Equal(2, await pair.AsForUpdateOf(x => x.a).Select(x => x.b.Id).SingleAsync());
+                Assert.Equal(new[] { 2 }, await candidates.ToArrayAsync());
+                await tx.RollbackAsync();
+            }
+            Assert.Equal(new[] { 1, 2 }, await candidates.ToArrayAsync());
+
+            var inner = owner.Messages.Join(owner.Messages, a => a.Id + 1, b => b.Id, (a, b) => new { a, b });
+            await using (var tx = await owner.Database.BeginTransactionAsync())
+            {
+                Assert.Single(await inner.AsForUpdateOf(x => x.b).ToListAsync());
+                Assert.Equal(new[] { 1 }, await candidates.ToArrayAsync());
+                Assert.Single(await inner.AsForUpdateOf(x => new { x.a, x.b }).ToListAsync());
+                Assert.Empty(await candidates.ToArrayAsync());
+                await tx.CommitAsync();
+            }
+            Assert.Equal(new[] { 1, 2 }, await candidates.ToArrayAsync());
+        }
+        finally
+        {
+            await owner.Database.ExecuteSqlRawAsync("DROP TABLE row_lock_e2e_messages");
+        }
+    }
+
     private static LockContext Open(string cs) => new(new DbContextOptionsBuilder<LockContext>()
         .UseNpgsql(cs, pg => pg.SetPostgresVersion(18, 0)).UsePostgresExtensions().Options);
 

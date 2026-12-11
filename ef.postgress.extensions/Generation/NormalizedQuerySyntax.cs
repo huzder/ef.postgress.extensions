@@ -32,11 +32,13 @@ internal sealed class CteQueryExpression(Expression source, Type elementType, st
     internal override ShapedQueryExpression Accept(CteTranslatingVisitor visitor) => visitor.TranslateCte(this);
 }
 
-internal sealed class RowLockQueryExpression(Expression source, Type elementType, RowLockMode mode, RowLockWait wait)
+internal sealed class RowLockQueryExpression(Expression source, Type elementType, RowLockMode mode, RowLockWait wait,
+    LambdaExpression? target = null)
     : RelationalQuerySyntax(source, elementType)
 {
     internal RowLockMode Mode { get; } = mode;
     internal RowLockWait Wait { get; } = wait;
+    internal LambdaExpression? Target { get; } = target;
     internal override ShapedQueryExpression Accept(CteTranslatingVisitor visitor) => visitor.TranslateRowLock(this);
 }
 

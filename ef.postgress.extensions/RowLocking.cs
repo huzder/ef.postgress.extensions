@@ -26,6 +26,23 @@ public static partial class Extensions
     public static IQueryable<T> AsForKeyShare<T>(this IQueryable<T> query, RowLockWait wait = RowLockWait.Wait)
         => Lock(query, RowLockMode.KeyShare, wait);
 
+    /// <summary>Lock rows of the selected table, or tables in an anonymous projection, with FOR UPDATE OF.</summary>
+    public static IQueryable<T> AsForUpdateOf<T, TTarget>(this IQueryable<T> query,
+        Expression<Func<T, TTarget>> target, RowLockWait wait = RowLockWait.Wait)
+        => Lock(query, RowLockMode.Update, wait, [Expression.Quote(target)]);
+
+    public static IQueryable<T> AsForNoKeyUpdateOf<T, TTarget>(this IQueryable<T> query,
+        Expression<Func<T, TTarget>> target, RowLockWait wait = RowLockWait.Wait)
+        => Lock(query, RowLockMode.NoKeyUpdate, wait, [Expression.Quote(target)]);
+
+    public static IQueryable<T> AsForShareOf<T, TTarget>(this IQueryable<T> query,
+        Expression<Func<T, TTarget>> target, RowLockWait wait = RowLockWait.Wait)
+        => Lock(query, RowLockMode.Share, wait, [Expression.Quote(target)]);
+
+    public static IQueryable<T> AsForKeyShareOf<T, TTarget>(this IQueryable<T> query,
+        Expression<Func<T, TTarget>> target, RowLockWait wait = RowLockWait.Wait)
+        => Lock(query, RowLockMode.KeyShare, wait, [Expression.Quote(target)]);
+
     // Identity projection syntax: query.Select(row => row.ForUpdate()).
     // These markers are never allowed to execute as CLR methods.
     public static T ForUpdate<T>(this T row) => throw RowLockMarker.Untranslated();
@@ -33,12 +50,13 @@ public static partial class Extensions
     public static T ForShare<T>(this T row) => throw RowLockMarker.Untranslated();
     public static T ForKeyShare<T>(this T row) => throw RowLockMarker.Untranslated();
 
-    private static IQueryable<T> Lock<T>(IQueryable<T> query, RowLockMode mode, RowLockWait wait)
+    private static IQueryable<T> Lock<T>(IQueryable<T> query, RowLockMode mode, RowLockWait wait,
+        IReadOnlyList<Expression>? operands = null)
     {
         var provider = RequireEf(query);
         if (!Enum.IsDefined(wait))
             throw new ArgumentOutOfRangeException(nameof(wait));
-        return provider.CreateQuery<T>(new RowLockExpression<T>(provider, query.Expression, mode, wait));
+        return provider.CreateQuery<T>(new RowLockExpression<T>(provider, query.Expression, mode, wait, operands ?? []));
     }
 }
 
@@ -54,6 +72,8 @@ internal static class RowLockMarker
 {
     internal const string ModeAnnotation = "PostgresExtensions:RowLockMode";
     internal const string WaitAnnotation = "PostgresExtensions:RowLockWait";
+    internal const string TargetAnnotation = "PostgresExtensions:RowLockTarget";
+    internal const string TargetCountAnnotation = "PostgresExtensions:RowLockTargetCount";
 
     internal static bool TryGetRowMode(MethodCallExpression call, out RowLockMode mode)
     {
