@@ -63,6 +63,15 @@ public sealed class CtePreprocessorFactory(
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
+            var postgresOrder = node.Method.DeclaringType == typeof(Extensions) && node.Method.Name == nameof(Extensions.DistinctOn);
+            if (postgresOrder || node.Method.DeclaringType == typeof(Queryable) && node.Method.Name == nameof(Queryable.DistinctBy))
+            {
+                if (node.Arguments.Count > 2 && node.Arguments[2] is not ConstantExpression { Value: null })
+                    throw new NotSupportedException("DistinctBy with a custom .NET comparer cannot be translated to PostgreSQL.");
+                var key = (LambdaExpression)((UnaryExpression)Visit(node.Arguments[1])!).Operand;
+                return new DistinctOnQueryExpression(preprocess(Visit(node.Arguments[0])!), key, postgresOrder);
+            }
+
             // Quoted shorthand arrives as a CLR call, not as an executed
             // extension. Normalize it directly to a prepared root.
             if (node.Method.DeclaringType == typeof(Queryable) && node.Method.Name == nameof(Queryable.Select)
@@ -88,7 +97,7 @@ public sealed class CtePreprocessorFactory(
 
 // Keep the complete CTE body in a standard EF SelectExpression until the SQL
 // generator. Only the name is metadata; parameters and SQL nodes stay visitable.
-internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingExpressionVisitor
+internal sealed partial class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingExpressionVisitor
 {
     internal const string AnnotationName = "PostgresExtensions:Cte";
     private readonly RelationalQueryCompilationContext compilation;

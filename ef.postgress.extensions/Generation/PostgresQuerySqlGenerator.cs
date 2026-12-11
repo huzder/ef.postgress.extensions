@@ -64,6 +64,21 @@ public sealed class PostgresQuerySqlGenerator(
         return definition;
     }
 
+    protected override void GenerateTop(SelectExpression selectExpression)
+    {
+        if (selectExpression.FindAnnotation(DistinctOnQueryExpression.KeyCountAnnotation)?.Value is int count)
+        {
+            Sql.Append("DISTINCT ON (");
+            for (var i = 0; i < count; i++)
+            {
+                if (i > 0) Sql.Append(", ");
+                Visit(selectExpression.Orderings[i].Expression);
+            }
+            Sql.Append(") ");
+        }
+        base.GenerateTop(selectExpression);
+    }
+
     private Expression VisitConsumer(CteConsumerExpression consumer)
     {
         Visit(consumer.Source);

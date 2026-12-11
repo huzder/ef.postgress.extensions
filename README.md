@@ -55,6 +55,32 @@ precompilation are not part of the CTE contract. Prepared commands are supported
 through the separate build-host preparation API. The preview API replaces
 ToCte/Consume/ToCteCommand with AsCte and standard EF operators.
 
+## First row per key
+
+Use LINQ `DistinctBy` to keep the first row for each key in the source ordering.
+For example, this returns the newest message in each state, newest first:
+
+```csharp
+var latest = await db.Messages.OrderByDescending(m => m.CreatedAt)
+    .ThenByDescending(m => m.Id)
+    .DistinctBy(m => m.State)
+    .Select(m => new { m.Id, m.Text }).ToListAsync();
+```
+
+The provider translates this to PostgreSQL `DISTINCT ON`. The inner ordering
+selects each winner, and the outer ordering preserves LINQ ordering for paging.
+Use a unique tie-breaker for repeatable results. Without ordering, PostgreSQL
+can choose any row in a group. Custom .NET equality comparers require client evaluation.
+
+Use `DistinctOn` to express PostgreSQL ordering directly. Put all key expressions
+at the start of `OrderBy` / `ThenBy`, in either direction, before any tie-breakers.
+Both operators support compound keys and subsequent projections:
+
+```csharp
+var latest = db.Messages.OrderBy(m => m.TenantId).ThenBy(m => m.State)
+    .ThenByDescending(m => m.Id).DistinctOn(m => new { m.TenantId, m.State });
+```
+
 ## INSERT / UPDATE / DELETE RETURNING
 
 ```csharp
