@@ -344,3 +344,22 @@ trigger a new library release unless package configuration changes.
 
 Inspired by [Microsoft Learn — CTE examples](https://learn.microsoft.com/sql/t-sql/queries/with-common-table-expression-transact-sql).
 Recursive CTEs are not yet supported. The published website displays executable examples from the latest release with a successful NuGet upload marker.
+
+## Pull request and release pipeline
+
+PRs targeting main run the EF 9/10/11 test matrix only when package, generator,
+tests or other build inputs change. Site/README-only changes pass the
+`merge-ready` gate without starting PostgreSQL or .NET builds. Require the
+`merge-ready` status check (GitHub Actions, strict/up-to-date) in a main
+ruleset to enforce this before merge.
+
+Successful tests upload the compiled runtime/generator binaries, intermediate
+build state, packages and captured PostgreSQL logs. The candidate job repacks
+the same binaries at the next preview version with generated documentation
+and creates a manifest of the merge tree, version and SHA-256 asset hashes.
+A push to main promotes a matching successful same-repository PR candidate;
+direct pushes, fork PRs and missing/expired/stale candidates fall back to
+testing changed inputs on main. Publication never recompiles a promoted
+candidate. The version-neutral fingerprint is compared with the latest release;
+test-only changes do not create a new version. A stale version is rejected.
+Manual NuGet retries still use the build workflow's release_tag input.

@@ -1,8 +1,10 @@
 name: build
 on:
   push:
-    branches: ['**']
+    branches: [main]
   pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
     inputs:
       release_tag:
@@ -15,8 +17,38 @@ concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: false
 jobs:
-  test:
+  plan:
     if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      test: ${{ steps.plan.outputs.test }}
+      promote: ${{ steps.plan.outputs.promote }}
+      preview: ${{ steps.plan.outputs.preview }}
+      baseline: ${{ steps.plan.outputs.baseline }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Determine changed inputs or locate verified PR candidate
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/ci_plan.py
+      - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.promote == 'true'
+        with:
+          name: promoted-candidate
+          path: promoted/
+          if-no-files-found: error
+
+  test:
+    needs: plan
+    if: needs.plan.outputs.test == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -67,8 +99,8 @@ jobs:
           done
           echo "PostgreSQL JSON logging did not start" >&2
           exit 1
-      - run: dotnet test ef.postgress.extensions.slnx --configuration Release -p:EfCoreMajor=${{ matrix.ef }}
-      - run: dotnet pack ef.postgress.extensions/ef.postgress.extensions.csproj --configuration Release -p:EfCoreMajor=${{ matrix.ef }} --no-build -o artifacts
+      - run: dotnet test ef.postgress.extensions.slnx --configuration Release -p:EfCoreMajor=${{ matrix.ef }} -p:PackagePreview=${{ needs.plan.outputs.preview }}
+      - run: dotnet pack ef.postgress.extensions/ef.postgress.extensions.csproj --configuration Release -p:EfCoreMajor=${{ matrix.ef }} --no-build -p:PackagePreview=${{ needs.plan.outputs.preview }} -o artifacts
       - name: Test actual NuGet package in isolated consumer
         shell: bash
         run: |
@@ -80,13 +112,20 @@ jobs:
           native="$RUNNER_TEMP/native-consumer"
           mkdir -p "$native"
           cp tests/NativeConsumer/* "$native/"
+          # Resolve this exact locally built package even if a concurrent
+          # release has already used the same version on NuGet.org.
+          cat > "$RUNNER_TEMP/NuGet.Config" <<EOF
+          <configuration><packageSources><clear/><add key="candidate" value="$GITHUB_WORKSPACE/artifacts"/><add key="nuget" value="https://api.nuget.org/v3/index.json"/></packageSources><packageSourceMapping><packageSource key="candidate"><package pattern="EF.PostgresExtensions"/></packageSource><packageSource key="nuget"><package pattern="*"/></packageSource></packageSourceMapping></configuration>
+          EOF
+          export NUGET_PACKAGES="$RUNNER_TEMP/candidate-packages"
           for mode in true false; do
             consumer="$RUNNER_TEMP/package-consumer-$mode"
             mkdir -p "$consumer"
             cp tests/PackageConsumer/* "$consumer/"
             PREPARED_CTE_EXPORT="$native/PreparedQuery.g.cs" EXPECTED_AUTOREGISTRATION="$mode" dotnet run --project "$consumer/PackageConsumer.csproj" -c Release \
               -p:EfCoreMajor=${{ matrix.ef }} -p:ConsumerTargetFramework="$tfm" \
-              -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts" \
+              -p:PackagePreview=${{ needs.plan.outputs.preview }} \
+              -p:RestoreConfigFile="$RUNNER_TEMP/NuGet.Config" \
               -p:EFPostgresExtensionsAutoRegistration="$mode"
           done
       - name: Publish and execute trimmed and NativeAOT consumers
@@ -97,11 +136,13 @@ jobs:
             10) tfm=net10.0 ;;
             11) tfm=net11.0 ;;
           esac
+          export NUGET_PACKAGES="$RUNNER_TEMP/candidate-packages"
           for native in false true; do
             output="$RUNNER_TEMP/publish-$native"
             dotnet publish "$RUNNER_TEMP/native-consumer/NativeConsumer.csproj" -c Release -r linux-x64 \
               -p:EfCoreMajor=${{ matrix.ef }} -p:ConsumerTargetFramework="$tfm" \
-              -p:RestoreAdditionalProjectSources="$GITHUB_WORKSPACE/artifacts" \
+              -p:PackagePreview=${{ needs.plan.outputs.preview }} \
+              -p:RestoreConfigFile="$RUNNER_TEMP/NuGet.Config" \
               -p:PublishAot="$native" -o "$output"
             EXPECT_NATIVE="$native" "$output/NativeConsumer"
           done
@@ -132,6 +173,17 @@ jobs:
             artifacts/*.snupkg
           if-no-files-found: error
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-ef${{ matrix.ef }}
+          path: |
+            ef.postgress.extensions/bin/ef${{ matrix.ef }}/
+            ef.postgress.extensions/obj/ef${{ matrix.ef }}/
+            ef.postgress.extensions.Generator/bin/ef${{ matrix.ef }}/
+            ef.postgress.extensions.Generator/obj/ef${{ matrix.ef }}/
+          if-no-files-found: error
+          retention-days: 14
+
   documentation:
     needs: test
     runs-on: ubuntu-latest
@@ -151,19 +203,17 @@ jobs:
           path: docs/cte-examples.html
           if-no-files-found: error
 
-  release:
-    needs: [test, documentation]
-    outputs:
-      tag: ${{ steps.release.outputs.tag }}
-      created: ${{ steps.release.outputs.created }}
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  candidate:
+    needs: [plan, test, documentation]
+    if: needs.plan.outputs.test == 'true'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: |
@@ -172,14 +222,77 @@ jobs:
             11.0.x
       - uses: actions/download-artifact@v4
         with:
+          pattern: build-ef*
+          merge-multiple: true
+          path: .
+      - uses: actions/download-artifact@v4
+        with:
           name: cte-examples
           path: docs
-      - name: Compare deterministic builds and release changed packages
+      - name: Pack tested binaries and record candidate manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_PREVIEW: ${{ needs.plan.outputs.preview }}
+          BASELINE_TAG: ${{ needs.plan.outputs.baseline }}
+        run: bash scripts/prepare_candidate.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-candidate
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 30
+
+  merge-ready:
+    needs: [plan, test, documentation, candidate]
+    if: always() && !cancelled() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require successful test and candidate or explicit unchanged-input decision
+        env:
+          PLAN: ${{ needs.plan.result }}
+          TEST_REQUIRED: ${{ needs.plan.outputs.test }}
+          TEST: ${{ needs.test.result }}
+          DOCS: ${{ needs.documentation.result }}
+          CANDIDATE: ${{ needs.candidate.result }}
+        run: |
+          set -euo pipefail
+          test "$PLAN" = success
+          if [[ "$TEST_REQUIRED" == true ]]; then
+            test "$TEST" = success
+            test "$DOCS" = success
+            test "$CANDIDATE" = success
+          else
+            test "$TEST_REQUIRED" = false
+            test "$TEST" = skipped
+            test "$CANDIDATE" = skipped
+          fi
+
+  release:
+    needs: [plan, test, documentation, candidate]
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      created: ${{ steps.release.outputs.created }}
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' &&
+      github.ref == 'refs/heads/main' && needs.plan.result == 'success' &&
+      (needs.plan.outputs.promote == 'true' || needs.candidate.result == 'success')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.plan.outputs.promote == 'true' && 'promoted-candidate' || 'release-candidate' }}
+          path: candidate
+      - name: Publish exact tested candidate when package fingerprint changed
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          CTE_EXAMPLES_HTML: ${{ github.workspace }}/docs/cte-examples.html
-        run: bash scripts/release.sh
+        run: python3 scripts/promote_candidate.py candidate
 
   publish-nuget:
     needs: release

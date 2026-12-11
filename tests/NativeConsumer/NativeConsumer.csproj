@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <PackagePreview Condition="'$(PackagePreview)' == ''">3</PackagePreview>
     <OutputType>Exe</OutputType>
     <TargetFramework>$(ConsumerTargetFramework)</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -12,6 +13,6 @@
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="EF.PostgresExtensions" Version="$(EfCoreMajor).0.0-preview.3" />
+    <PackageReference Include="EF.PostgresExtensions" Version="$(EfCoreMajor).0.0-preview.$(PackagePreview)" />
   </ItemGroup>
 </Project>
