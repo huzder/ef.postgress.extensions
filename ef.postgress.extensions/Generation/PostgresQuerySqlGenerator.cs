@@ -57,7 +57,12 @@ public sealed class PostgresQuerySqlGenerator(
     private Expression VisitDefinition(CteDefinitionExpression definition)
     {
         Sql.Append(Dependencies.SqlGenerationHelper.DelimitIdentifier(definition.Name));
-        Sql.AppendLine(" AS (");
+        Sql.AppendLine(definition.Mode switch
+        {
+            CteMaterialization.Materialized => " AS MATERIALIZED (",
+            CteMaterialization.NotMaterialized => " AS NOT MATERIALIZED (",
+            _ => " AS ("
+        });
         using (Sql.Indent())
             Visit(definition.Source);
         Sql.AppendLine().Append(")");

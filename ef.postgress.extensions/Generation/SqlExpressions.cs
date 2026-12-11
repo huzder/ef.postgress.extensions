@@ -42,19 +42,25 @@ public sealed class WithBlockExpression : PostgresSqlExpression
 public sealed class CteDefinitionExpression : PostgresSqlExpression
 {
     public CteDefinitionExpression(string name, Expression source)
+        : this(name, source, CteMaterialization.Default) { }
+
+    public CteDefinitionExpression(string name, Expression source, CteMaterialization mode)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        Mode = mode;
         Name = name;
         Source = SqlBody.Require(source);
     }
 
     public string Name { get; }
+    public CteMaterialization Mode { get; }
     public Expression Source { get; }
 
     protected override Expression VisitChildren(ExpressionVisitor visitor)
     {
         var source = visitor.Visit(Source)!;
-        return ReferenceEquals(source, Source) ? this : new CteDefinitionExpression(Name, source);
+        return ReferenceEquals(source, Source) ? this : new CteDefinitionExpression(Name, source, Mode);
     }
 }
 

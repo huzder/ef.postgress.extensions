@@ -38,12 +38,15 @@ public sealed class CtePreprocessorFactory(
         Func<Expression, Expression> preprocess) : ExpressionVisitor
     {
         private readonly Dictionary<Expression, string> definitions = new(ExpressionEqualityComparer.Instance);
+        private readonly Dictionary<PostgresQueryRoot, RelationalQuerySyntax> preparedCtes = new();
+        private int nextName;
+        private string NewName() => $"__ef_cte_{nextName++}";
 
         private string Name(Expression node)
         {
             if (!definitions.TryGetValue(node, out var name))
             {
-                name = $"__ef_cte_{definitions.Count}";
+                name = NewName();
                 definitions.Add(node, name);
             }
             return name;
@@ -54,11 +57,14 @@ public sealed class CtePreprocessorFactory(
             if (node is not PostgresQueryRoot root)
                 return base.VisitExtension(node);
 
+            if (root is ICteIdentity && preparedCtes.TryGetValue(root, out var previous)) return previous;
             var source = Visit(root.Source)!;
             var operands = root.Operands.Select(e => Visit(e)!).ToArray();
             // Dependencies have already been named. Compose the inner query
             // with ordinary EF preprocessing, then expose an opaque root.
-            return root.Prepare(model, source, operands, Name, preprocess);
+            var prepared = root.Prepare(model, source, operands, Name, preprocess);
+            if (root is ICteIdentity) preparedCtes.Add(root, prepared);
+            return prepared;
         }
 
         protected override Expression VisitMethodCall(MethodCallExpression node)
@@ -76,10 +82,23 @@ public sealed class CtePreprocessorFactory(
             if (RowLockMarker.TryGetRowMode(node, out _))
                 throw RowLockMarker.Untranslated();
 
-            if (node.Method.DeclaringType == typeof(Extensions)
-                && node.Method.Name == nameof(Extensions.AsCte) && node.Arguments.Count == 1)
-                return new CteQueryExpression(preprocess(Visit(node.Arguments[0])!),
-                    node.Method.GetGenericArguments()[0], Name(node));
+            if (node.Method.DeclaringType == typeof(Extensions) && node.Method.Name == nameof(Extensions.AsCte))
+            {
+                var source = Visit(node.Arguments[0])!;
+                var materialization = CteMaterialization.Default;
+                if (node.Arguments.Count == 2)
+                {
+                    if (node.Arguments[1] is not ConstantExpression { Value: CteMaterialization value } || !Enum.IsDefined(value))
+                        throw new ArgumentException("Expected a valid CTE materialization mode.");
+                    materialization = value;
+                }
+                if (source is CteQueryExpression existing)
+                    return node.Arguments.Count == 1 || existing.Mode == materialization ? existing
+                        : new CteQueryExpression(existing.Source, existing.ElementType, NewName(), materialization);
+                return new CteQueryExpression(preprocess(source), node.Method.GetGenericArguments()[0], NewName(), materialization);
+            }
+            if (node.Method.DeclaringType == typeof(Extensions) && node.Method.Name == nameof(Extensions.WithCteReuse))
+                return RepeatedCteReads.Rewrite(Visit(node.Arguments[0])!, preprocess, Name);
 
             return base.VisitMethodCall(node);
         }
@@ -91,6 +110,7 @@ public sealed class CtePreprocessorFactory(
 internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingExpressionVisitor
 {
     internal const string AnnotationName = "PostgresExtensions:Cte";
+    internal const string MaterializationAnnotation = "PostgresExtensions:CteMaterialization";
     private readonly RelationalQueryCompilationContext compilation;
 
     internal CteTranslatingVisitor(
@@ -117,7 +137,8 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
     internal ShapedQueryExpression TranslateCte(CteQueryExpression syntax)
         => TranslateBoundary(syntax.Source, new Dictionary<string, IAnnotation>(StringComparer.Ordinal)
         {
-            [AnnotationName] = new Annotation(AnnotationName, syntax.Name)
+            [AnnotationName] = new Annotation(AnnotationName, syntax.Name),
+            [MaterializationAnnotation] = new Annotation(MaterializationAnnotation, syntax.Mode)
         });
 
     internal ShapedQueryExpression TranslateDeleteReturning(DeleteReturningQueryExpression syntax)

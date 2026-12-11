@@ -5,13 +5,37 @@ using ef.postgress.extensions.Syntax;
 
 namespace ef.postgress.extensions;
 
+public enum CteMaterialization
+{
+    Default,
+    Materialized,
+    NotMaterialized
+}
+
 public static partial class Extensions
 {
     public static IQueryable<T> AsCte<T>(this IQueryable<T> query)
     {
         var provider = RequireEf(query);
         return query.Expression is CteExpression<T> ? query
-            : provider.CreateQuery<T>(new CteExpression<T>(provider, query.Expression));
+            : provider.CreateQuery<T>(new CteExpression<T>(provider, query.Expression, CteMaterialization.Default, new object()));
+    }
+
+    public static IQueryable<T> AsCte<T>(this IQueryable<T> query, [NotParameterized] CteMaterialization mode)
+    {
+        var provider = RequireEf(query);
+        if (!Enum.IsDefined(mode)) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (query.Expression is CteExpression<T> existing && existing.Mode == mode) return query;
+        var source = query.Expression is CteExpression<T> marked ? marked.Source : query.Expression;
+        return provider.CreateQuery<T>(new CteExpression<T>(provider, source, mode, new object()));
+    }
+
+    /// <summary>Factor repeated uncorrelated table filters and projections in this query into common table expressions.</summary>
+    public static IQueryable<T> WithCteReuse<T>(this IQueryable<T> query)
+    {
+        var provider = RequireEf(query);
+        var method = ((Func<IQueryable<T>, IQueryable<T>>)WithCteReuse).Method;
+        return provider.CreateQuery<T>(Expression.Call(method, query.Expression));
     }
 
     public static IQueryable<ReturningUpdate<T>> AsReturningUpdate<T>(

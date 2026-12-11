@@ -37,7 +37,8 @@ internal sealed class CteSqlHoister : ExpressionVisitor
             ValidateUncorrelated(body);
             var statement = body.FindAnnotation(DmlLowering.OperationAnnotation)?.Value is DmlOperation operation
                 ? (Expression)DmlSqlPlan.Build(body, operation) : body;
-            var definition = new CteDefinitionExpression(name, statement);
+            var mode = body.FindAnnotation(CteTranslatingVisitor.MaterializationAnnotation)?.Value;
+            var definition = new CteDefinitionExpression(name, statement, (CteMaterialization?)mode ?? CteMaterialization.Default);
             definitions.Add(name, definition);
             ordered.Add(definition);
         }
