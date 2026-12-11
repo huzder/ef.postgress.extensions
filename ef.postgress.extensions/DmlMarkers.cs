@@ -30,20 +30,20 @@ internal static class DmlMarkers
         string identity, [NotParameterized] DmlLowering builder) => Throw<TEntity>();
 
     internal static readonly MethodInfo NamedMethod =
-        ((Func<IQueryable<int>, string, string, string, IQueryable<int>>)Named<int>).Method.GetGenericMethodDefinition();
+        ((Func<IQueryable<int>, string, int, string, IQueryable<int>>)Named<int>).Method.GetGenericMethodDefinition();
     internal static readonly MethodInfo ValueMethod =
         ((Func<string, string, int, object?, object?>)Value).Method;
 
-    internal static MethodCallExpression Name<T>(Expression source, string name, string operation, string entity)
-        => Expression.Call(((Func<IQueryable<T>, string, string, string, IQueryable<T>>)Named<T>).Method,
-            source, Expression.Constant(name), Expression.Constant(operation), Expression.Constant(entity));
+    internal static MethodCallExpression Name<T>(Expression source, string name, DmlOperation operation, string entity)
+        => Expression.Call(((Func<IQueryable<T>, string, int, string, IQueryable<T>>)Named<T>).Method,
+            source, Expression.Constant(name), Expression.Constant((int)operation), Expression.Constant(entity));
 
     internal static Expression MarkValue(string entity, string property, DmlValueRole role, Expression value)
         => Expression.Convert(Expression.Call(ValueMethod, Expression.Constant(entity),
             Expression.Constant(property), Expression.Constant((int)role),
             Expression.Convert(value, typeof(object))), value.Type);
 
-    private static IQueryable<T> Named<T>(IQueryable<T> source, string name, string operation, string entity)
+    private static IQueryable<T> Named<T>(IQueryable<T> source, string name, int operation, string entity)
         => Throw<T>();
     private static object? Value(string entity, string property, int role, object? value)
         => throw new InvalidOperationException("Untranslated RETURNING value.");
@@ -52,3 +52,5 @@ internal static class DmlMarkers
 }
 
 internal enum DmlValueRole { Current, Previous, Assignment, InsertValue, InsertDefault, Key }
+
+internal enum DmlOperation { Insert, Update, UpdateNew, Delete }

@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore.Query;
 using ef.postgress.extensions.Generation;
+using ef.postgress.extensions.Syntax;
 
 namespace ef.postgress.extensions;
 
@@ -10,9 +11,10 @@ public static partial class Extensions
     public static IQueryable<T> AsCte<T>(this IQueryable<T> query)
     {
         RequireEf(query);
-        if (query.Expression is MethodCallExpression call && IsCteMarker(call))
+        if (query.Expression is CteExpression<T>
+            || query.Expression is MethodCallExpression call && IsCteMarker(call))
             return query;
-        return query.Provider.CreateQuery<T>(CteMarker.Create<T>(query.Expression));
+        return query.Provider.CreateQuery<T>(new CteExpression<T>(query.Expression));
     }
 
     internal static bool IsCteMarker(MethodCallExpression call)
@@ -37,8 +39,8 @@ public static partial class Extensions
     {
         RequireEf(query);
         var method = ((Func<IQueryable<T>, string, DmlLowering, IQueryable<T>>)DmlMarkers.Delete<T>).Method;
-        return query.Provider.CreateQuery<T>(Expression.Call(method, query.Expression, Identity(),
-            Builder(SingleImageLowering<T, T>.Delete)));
+        return query.Provider.CreateQuery<T>(new DeleteReturningExpression<T, T>(
+            query.Expression, null, SingleImageLowering<T, T>.Delete, method));
     }
 
     /// <summary>Updates a selected entity using values from the complete joined row.</summary>
@@ -61,8 +63,8 @@ public static partial class Extensions
         ArgumentNullException.ThrowIfNull(target);
         var method = ((Func<IQueryable<TSource>, Expression<Func<TSource, TEntity>>, string,
             DmlLowering, IQueryable<TEntity>>)DmlMarkers.DeleteJoined<TSource, TEntity>).Method;
-        return query.Provider.CreateQuery<TEntity>(Expression.Call(method, query.Expression,
-            Expression.Quote(target), Identity(), Builder(SingleImageLowering<TSource, TEntity>.DeleteJoined)));
+        return query.Provider.CreateQuery<TEntity>(new DeleteReturningExpression<TSource, TEntity>(
+            query.Expression, target, SingleImageLowering<TSource, TEntity>.DeleteJoined, method));
     }
 
     private static IQueryable<TResult> JoinedDmlQuery<TSource, TEntity, TResult>(
@@ -75,8 +77,8 @@ public static partial class Extensions
         RequireEf(query);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(setters);
-        return query.Provider.CreateQuery<TResult>(Expression.Call(marker.Method, query.Expression,
-            Expression.Quote(target), Expression.Quote(setters), Identity(), Builder(builder)));
+        return query.Provider.CreateQuery<TResult>(new Syntax.UpdateReturningExpression<TSource, TEntity, TResult>(
+            query.Expression, target, setters, builder, marker.Method));
     }
 
     /// <summary>Inserts projected values into a mapped target and returns inserted rows.</summary>
@@ -90,11 +92,8 @@ public static partial class Extensions
         ArgumentNullException.ThrowIfNull(values);
         if (!ReferenceEquals(query.Provider, target.Provider))
             throw new ArgumentException("INSERT source and target must belong to the same EF context.");
-        var method = ((Func<IQueryable<TSource>, IQueryable<TEntity>, Expression<Func<TSource, TEntity>>,
-            string, DmlLowering, IQueryable<TEntity>>)DmlMarkers.Insert<TSource, TEntity>).Method;
-        return query.Provider.CreateQuery<TEntity>(Expression.Call(method, query.Expression,
-            target.Expression, Expression.Quote(values), Identity(),
-            Builder(SingleImageLowering<TSource, TEntity>.Insert)));
+        return query.Provider.CreateQuery<TEntity>(new InsertReturningExpression<TSource, TEntity>(
+            query.Expression, target.Expression, values));
     }
 
     private static IQueryable<TResult> DmlQuery<T, TResult>(IQueryable<T> query,
@@ -104,8 +103,8 @@ public static partial class Extensions
     {
         RequireEf(query);
         ArgumentNullException.ThrowIfNull(setters);
-        return query.Provider.CreateQuery<TResult>(
-            Expression.Call(marker.Method, query.Expression, Expression.Quote(setters), Identity(), Builder(builder)));
+        return query.Provider.CreateQuery<TResult>(new Syntax.UpdateReturningExpression<T, T, TResult>(
+            query.Expression, null, setters, builder, marker.Method));
     }
 
     private static void RequireEf(IQueryable query)
@@ -115,10 +114,4 @@ public static partial class Extensions
             throw new NotSupportedException("PostgreSQL query extensions require an EF Core query provider.");
     }
 
-    // Separate modification instances must never be merged by structural CTE
-    // deduplication. The same instance still shares a definition when reused.
-    private static ConstantExpression Identity() => Expression.Constant(Guid.NewGuid().ToString("N"));
-
-    private static ConstantExpression Builder(DmlLowering builder)
-        => Expression.Constant(builder, typeof(DmlLowering));
 }

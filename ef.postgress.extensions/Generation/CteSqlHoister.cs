@@ -35,7 +35,7 @@ internal sealed class CteSqlHoister : ExpressionVisitor
         if (!definitions.TryGetValue(name, out var existing))
         {
             ValidateUncorrelated(body);
-            var statement = body.FindAnnotation(DmlLowering.OperationAnnotation)?.Value is string operation
+            var statement = body.FindAnnotation(DmlLowering.OperationAnnotation)?.Value is DmlOperation operation
                 ? (Expression)DmlSqlPlan.Build(body, operation) : body;
             var definition = new CteDefinitionExpression(name, statement);
             definitions.Add(name, definition);

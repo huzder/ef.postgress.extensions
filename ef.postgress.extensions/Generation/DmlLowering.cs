@@ -34,7 +34,7 @@ internal abstract class DmlLowering
     internal abstract Expression Lower(MethodCallExpression call, IModel model, Expression source, string name);
 }
 
-internal abstract class DmlLowering<TSource, TEntity, TResult>(string operation, bool joined) : DmlLowering
+internal abstract class DmlLowering<TSource, TEntity, TResult>(DmlOperation operation, bool joined) : DmlLowering
 {
     protected abstract Expression BuildProjection(Func<bool, Expression> image);
 
@@ -68,7 +68,7 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(string operation,
                 throw new NotSupportedException("Select an existing target entity from the joined source.");
         }
         var assignments = new Dictionary<IProperty, Expression>();
-        if (operation == nameof(DmlMarkers.Insert))
+        if (operation == DmlOperation.Insert)
         {
             if (call.Arguments[1] is not EntityQueryRootExpression target || target.EntityType != entity)
                 throw new NotSupportedException("INSERT target must be the mapped DbSet, not a composed query.");
@@ -83,7 +83,7 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(string operation,
                 assignments.Add(property, ReplacingExpressionVisitor.Replace(lambda.Parameters[0], row, assignment.Expression));
             }
         }
-        else if (operation is nameof(DmlMarkers.Update) or nameof(DmlMarkers.UpdateNew))
+        else if (operation is DmlOperation.Update or DmlOperation.UpdateNew)
         {
             var lambda = Unquote(call.Arguments[joined ? 2 : 1]);
             var body = lambda.Body;
@@ -109,7 +109,7 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(string operation,
                 throw new NotSupportedException("Expected a chain of SET expressions.");
         }
 
-        if (operation != nameof(DmlMarkers.Delete) && assignments.Count == 0)
+        if (operation != DmlOperation.Delete && assignments.Count == 0)
             throw new NotSupportedException("At least one explicit INSERT or SET value is required.");
 
         Expression Image(bool previous)
@@ -119,7 +119,7 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(string operation,
             {
                 DmlValueRole role;
                 Expression value;
-                if (operation == nameof(DmlMarkers.Insert))
+                if (operation == DmlOperation.Insert)
                 {
                     role = assignments.TryGetValue(property, out var assigned)
                         ? DmlValueRole.InsertValue : DmlValueRole.InsertDefault;
@@ -163,20 +163,20 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(string operation,
 
 // The operation-specific classes choose the projection shape. All method and
 // result types are closed by the compiler at the public API boundary.
-internal sealed class SingleImageLowering<TSource, TEntity>(string operation, bool joined)
+internal sealed class SingleImageLowering<TSource, TEntity>(DmlOperation operation, bool joined)
     : DmlLowering<TSource, TEntity, TEntity>(operation, joined)
 {
-    internal static readonly SingleImageLowering<TSource, TEntity> Update = new(nameof(DmlMarkers.UpdateNew), false);
-    internal static readonly SingleImageLowering<TSource, TEntity> UpdateJoined = new(nameof(DmlMarkers.UpdateNew), true);
-    internal static readonly SingleImageLowering<TSource, TEntity> Delete = new(nameof(DmlMarkers.Delete), false);
-    internal static readonly SingleImageLowering<TSource, TEntity> DeleteJoined = new(nameof(DmlMarkers.Delete), true);
-    internal static readonly SingleImageLowering<TSource, TEntity> Insert = new(nameof(DmlMarkers.Insert), false);
+    internal static readonly SingleImageLowering<TSource, TEntity> Update = new(DmlOperation.UpdateNew, false);
+    internal static readonly SingleImageLowering<TSource, TEntity> UpdateJoined = new(DmlOperation.UpdateNew, true);
+    internal static readonly SingleImageLowering<TSource, TEntity> Delete = new(DmlOperation.Delete, false);
+    internal static readonly SingleImageLowering<TSource, TEntity> DeleteJoined = new(DmlOperation.Delete, true);
+    internal static readonly SingleImageLowering<TSource, TEntity> Insert = new(DmlOperation.Insert, false);
 
     protected override Expression BuildProjection(Func<bool, Expression> image) => image(false);
 }
 
 internal sealed class BothImagesLowering<TSource, TEntity>(bool joined)
-    : DmlLowering<TSource, TEntity, ReturningUpdate<TEntity>>(nameof(DmlMarkers.Update), joined)
+    : DmlLowering<TSource, TEntity, ReturningUpdate<TEntity>>(DmlOperation.Update, joined)
 {
     internal static readonly BothImagesLowering<TSource, TEntity> Direct = new(false);
     internal static readonly BothImagesLowering<TSource, TEntity> Joined = new(true);

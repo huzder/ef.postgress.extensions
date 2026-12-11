@@ -144,10 +144,9 @@ public sealed class PostgresQuerySqlGenerator(
     {
         var source = dml.Source;
         var helper = Dependencies.SqlGenerationHelper;
-        var operation = dml.Operation;
-        var insert = operation == nameof(DmlMarkers.Insert);
-        var delete = operation == nameof(DmlMarkers.Delete);
-        var both = operation == nameof(DmlMarkers.Update);
+        var insert = dml is InsertReturningSqlExpression;
+        var delete = dml is DeleteReturningSqlExpression;
+        var both = dml is UpdateReturningSqlExpression { BothImages: true };
         if (both && postgresVersion.Major < 18)
             throw new NotSupportedException("UPDATE returning OLD/NEW requires PostgreSQL 18+. Configure SetPostgresVersion(18, 0).");
 

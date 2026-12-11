@@ -1,6 +1,7 @@
 using System.Linq.Expressions;
 using System.Reflection;
 using Microsoft.EntityFrameworkCore.Query;
+using ef.postgress.extensions.Syntax;
 
 namespace ef.postgress.extensions;
 
@@ -39,7 +40,7 @@ public static partial class Extensions
         RequireEf(query);
         if (!Enum.IsDefined(wait))
             throw new ArgumentOutOfRangeException(nameof(wait));
-        return query.Provider.CreateQuery<T>(RowLockMarker.Call<T>(query.Expression, mode, wait));
+        return query.Provider.CreateQuery<T>(new RowLockExpression<T>(query.Expression, mode, wait));
     }
 }
 
