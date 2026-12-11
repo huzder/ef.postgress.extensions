@@ -14,31 +14,16 @@ internal abstract class DmlLowering
     internal const string TableAnnotation = "PostgresExtensions:DmlTable";
     internal const string SchemaAnnotation = "PostgresExtensions:DmlSchema";
 
-    internal static bool TryGetBuilder(MethodCallExpression call, out DmlLowering builder)
-    {
-        // EF may normalize a constant to its runtime type and insert an
-        // upcast to the marker's declared parameter type.
-        var argument = call.Arguments.Count > 0 ? call.Arguments[^1] : null;
-        while (argument is UnaryExpression { NodeType: ExpressionType.Convert or ExpressionType.ConvertChecked } conversion)
-            argument = conversion.Operand;
-        if (call.Method.DeclaringType == typeof(DmlMarkers)
-            && argument is ConstantExpression { Value: DmlLowering typed })
-        {
-            builder = typed;
-            return true;
-        }
-        builder = null!;
-        return false;
-    }
-
-    internal abstract Expression Lower(MethodCallExpression call, IModel model, Expression source, string name);
+    internal abstract (Expression Query, string Entity) Lower(
+        IModel model, Expression source, IReadOnlyList<Expression> operands);
 }
 
 internal abstract class DmlLowering<TSource, TEntity, TResult>(DmlOperation operation, bool joined) : DmlLowering
 {
     protected abstract Expression BuildProjection(Func<bool, Expression> image);
 
-    internal sealed override Expression Lower(MethodCallExpression call, IModel model, Expression source, string name)
+    internal sealed override (Expression Query, string Entity) Lower(
+        IModel model, Expression source, IReadOnlyList<Expression> operands)
     {
         var entityType = typeof(TEntity);
         var entity = model.FindEntityType(entityType)
@@ -62,7 +47,7 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(DmlOperation oper
         Expression targetRow = row;
         if (joined)
         {
-            var targetSelector = Unquote(call.Arguments[1]);
+            var targetSelector = Unquote(operands[0]);
             targetRow = ReplacingExpressionVisitor.Replace(targetSelector.Parameters[0], row, targetSelector.Body);
             if (targetRow is not (MemberExpression or ParameterExpression))
                 throw new NotSupportedException("Select an existing target entity from the joined source.");
@@ -70,9 +55,9 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(DmlOperation oper
         var assignments = new Dictionary<IProperty, Expression>();
         if (operation == DmlOperation.Insert)
         {
-            if (call.Arguments[1] is not EntityQueryRootExpression target || target.EntityType != entity)
+            if (operands[0] is not EntityQueryRootExpression target || target.EntityType != entity)
                 throw new NotSupportedException("INSERT target must be the mapped DbSet, not a composed query.");
-            var lambda = Unquote(call.Arguments[2]);
+            var lambda = Unquote(operands[1]);
             if (lambda.Body is not MemberInitExpression init || init.NewExpression.Arguments.Count != 0)
                 throw new NotSupportedException("INSERT values must be a member initializer: row => new Entity { ... }.");
             foreach (var binding in init.Bindings)
@@ -85,7 +70,7 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(DmlOperation oper
         }
         else if (operation is DmlOperation.Update or DmlOperation.UpdateNew)
         {
-            var lambda = Unquote(call.Arguments[joined ? 2 : 1]);
+            var lambda = Unquote(operands[joined ? 1 : 0]);
             var body = lambda.Body;
             while (body is MethodCallExpression setter
                 && setter.Method.DeclaringType?.IsGenericType == true
@@ -149,7 +134,7 @@ internal abstract class DmlLowering<TSource, TEntity, TResult>(DmlOperation oper
         var select = Expression.Call(
             ((Func<IQueryable<TSource>, Expression<Func<TSource, TResult>>, IQueryable<TResult>>)Queryable.Select).Method,
             source, Expression.Quote(selector));
-        return DmlMarkers.Name<TResult>(select, name, operation, entity.Name);
+        return (select, entity.Name);
     }
 
     private static LambdaExpression Unquote(Expression expression)

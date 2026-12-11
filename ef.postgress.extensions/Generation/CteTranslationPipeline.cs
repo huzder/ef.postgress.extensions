@@ -1,5 +1,6 @@
 using System.Linq.Expressions;
 using Microsoft.EntityFrameworkCore;
+using ef.postgress.extensions.Syntax;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Query;
 using Microsoft.EntityFrameworkCore.Query.SqlExpressions;
@@ -25,64 +26,64 @@ public sealed class CtePreprocessorFactory(
         : RelationalQueryTranslationPreprocessor(dependencies, relationalDependencies, context)
     {
         public override Expression Process(Expression query)
-            => new NormalizePostgresSyntax().Visit(base.Process(new NameDefinitions(context.Model).Visit(query)!))!;
+        {
+            var roots = new PrepareRoots(context.Model, Preprocess);
+            return Preprocess(roots.Visit(query)!);
+        }
+
+        private Expression Preprocess(Expression query) => base.Process(query);
     }
 
-    private sealed class NameDefinitions(Microsoft.EntityFrameworkCore.Metadata.IModel model) : ExpressionVisitor
+    private sealed class PrepareRoots(Microsoft.EntityFrameworkCore.Metadata.IModel model,
+        Func<Expression, Expression> preprocess) : ExpressionVisitor
     {
         private readonly Dictionary<Expression, string> definitions = new(ExpressionEqualityComparer.Instance);
 
+        private string Name(Expression node)
+        {
+            if (!definitions.TryGetValue(node, out var name))
+            {
+                name = $"__ef_cte_{definitions.Count}";
+                definitions.Add(node, name);
+            }
+            return name;
+        }
+
+        protected override Expression VisitExtension(Expression node)
+        {
+            if (node is not PostgresQueryRoot root)
+                return base.VisitExtension(node);
+
+            var source = Visit(root.Source)!;
+            var operands = root.Operands.Select(e => Visit(e)!).ToArray();
+            // Dependencies have already been named. Compose the inner query
+            // with ordinary EF preprocessing, then expose an opaque root.
+            return root.Prepare(model, source, operands, Name, preprocess);
+        }
+
         protected override Expression VisitMethodCall(MethodCallExpression node)
         {
-            // Lower identity row-lock projections before navigation expansion.
+            // Quoted shorthand arrives as a CLR call, not as an executed
+            // extension. Normalize it directly to a prepared root.
             if (node.Method.DeclaringType == typeof(Queryable) && node.Method.Name == nameof(Queryable.Select)
                 && node.Arguments[1] is UnaryExpression { Operand: LambdaExpression selector }
                 && selector.Parameters.Count == 1
                 && selector.Body is MethodCallExpression rowMarker
                 && RowLockMarker.TryGetRowMode(rowMarker, out var mode)
                 && ReferenceEquals(rowMarker.Arguments[0], selector.Parameters[0]))
-                return RowLockMarker.Call(Visit(node.Arguments[0])!, selector.ReturnType, mode, RowLockWait.Wait);
+                return new RowLockQueryExpression(preprocess(Visit(node.Arguments[0])!),
+                    selector.ReturnType, mode, RowLockWait.Wait);
             if (RowLockMarker.TryGetRowMode(node, out _))
                 throw RowLockMarker.Untranslated();
 
-            var modification = DmlLowering.TryGetBuilder(node, out var builder);
-            if (!modification && !Extensions.IsCteMarker(node))
-                return base.VisitMethodCall(node);
+            if (node.Method.DeclaringType == typeof(Extensions)
+                && node.Method.Name == nameof(Extensions.AsCte) && node.Arguments.Count == 1)
+                return new CteQueryExpression(preprocess(Visit(node.Arguments[0])!),
+                    node.Method.GetGenericArguments()[0], Name(node));
 
-            var source = Visit(node.Arguments[0])!;
-            if (!definitions.TryGetValue(node, out var name))
-            {
-                name = $"__ef_cte_{definitions.Count}";
-                definitions.Add(node, name);
-            }
-            if (modification)
-                return builder.Lower(node, model, source, name);
-
-            // Ordinary AsCte calls already carry the compiler-closed marker.
-            // The fallback is only for an AsCte call written inside a quoted lambda.
-            var method = CteMarker.IsMarker(node)
-                ? node.Method : CteMarker.Method.MakeGenericMethod(node.Method.GetGenericArguments());
-            return Expression.Call(method, source, Expression.Constant(name));
+            return base.VisitMethodCall(node);
         }
     }
-}
-
-internal static class CteMarker
-{
-    internal static readonly System.Reflection.MethodInfo Method =
-        ((Func<IQueryable<int>, string, IQueryable<int>>)Named<int>).Method.GetGenericMethodDefinition();
-
-    // Navigation expansion preserves unknown generic query operators with
-    // one IQueryable input and non-lambda scalar arguments.
-    internal static bool IsMarker(MethodCallExpression call)
-        => call.Method.IsGenericMethod && call.Method.GetGenericMethodDefinition() == Method;
-
-    internal static MethodCallExpression Create<T>(Expression source)
-        => Expression.Call(((Func<IQueryable<T>, string, IQueryable<T>>)Named<T>).Method,
-            source, Expression.Constant(""));
-
-    private static IQueryable<T> Named<T>(IQueryable<T> query, [NotParameterized] string name)
-        => throw new InvalidOperationException("An internal CTE marker must be translated by EF.");
 }
 
 // Keep the complete CTE body in a standard EF SelectExpression until the SQL

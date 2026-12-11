@@ -1,16 +1,30 @@
-# v2: PostgreSQL expression grammar spike
+# v2: custom PostgreSQL query roots
 
-Experimental branch; public LINQ API is unchanged. No releases from this branch.
+Experimental branch. No releases from this branch.
 
-## Boundaries
+## Pipeline
 
-1. `Syntax/QuerySyntax.cs`: closed generic Expression.Extension nodes created by the public operators. The operation, source, operands and identity are represented by nodes. EF's parameter extraction visits their reduction to compatibility MethodCallExpressions.
-2. `Generation/DmlLowering.cs`: existing closed generic builder constructs the returned row projection before EF navigation expansion. The transport keeps all operands visible to EF.
-3. `Generation/NormalizedQuerySyntax.cs`: after EF's complete preprocessor, convert transport markers once to immutable, visitable PostgreSQL relational syntax. The already-known CLR Type is carried forward; no dynamic generic type construction here.
-4. `CteTranslatingVisitor.VisitExtension`: double dispatch through Accept. TranslateCte, TranslateRowLock, TranslateDeleteReturning, TranslateInsertReturning and TranslateUpdateReturning reuse the existing EF SELECT boundary and shaper.
-5. `DmlSqlPlan.cs`: final SQL AST has distinct DeleteReturningSqlExpression, InsertReturningSqlExpression and UpdateReturningSqlExpression. An enum annotation preserves operation identity through EF's optimizers, rather than a string name.
-6. SQL generation still delegates standard relational operations to Npgsql.
+- Public LINQ API constructs non-reducible generic QueryRootExpression nodes
+  (`Syntax/QuerySyntax.cs`). The source and operands are visited explicitly.
+  Provider detachment, structural equality, hash codes and mutation identity
+  are part of the root contract.
+- EF extracts parameters normally; the preprocessor recursively prepares each
+  root's source in dependency order. DML builds an ordinary Select projection
+  with the existing closed generic builder, then composes EF preprocessing.
+- Prepared roots are opaque to the outer navigation expansion. They are opened
+  by the relational visitor via Accept, not MethodInfo dispatch.
+- The relational visitor composes existing EF SELECT boundaries and shapers.
+  The final SQL AST retains distinct INSERT, UPDATE and DELETE returning nodes.
 
-The marker bridge is deliberate: EF navigation expansion assumes its own LINQ grammar and expects navigation expansion nodes. Custom query nodes are not passed directly into that stage. This spike does not replace EF query compilation, parameter extraction, caching, navigation expansion or materialization. Removing the bridge would require integrating with those stages. The remaining reflection in the bridge and metadata-based entity construction is not eliminated by this spike.
+There is no Reduce -> MethodCallExpression -> normalization bridge for query
+operators. CteMarker and DML query-level markers are removed. The remaining
+scalar DmlMarkers.Value marker carries RETURNING values through EF projection
+binding and optimizers. The projection still uses an ordinary Queryable.Select
+so navigation expansion and projection binding are reused together.
 
-Existing public API, E2E cases and SQL documentation remain the compatibility contract.
+Limitations to investigate: isolated preprocessing of custom roots changes
+navigation expansion boundaries; only the existing supported query shapes
+are intended. Navigation access across roots, correlated custom roots,
+Include, split queries, query-wide tracking/filter options and EF's native
+query precompilation need dedicated validation. QueryRootExpression itself
+uses MakeGenericType in EF, outside our code.

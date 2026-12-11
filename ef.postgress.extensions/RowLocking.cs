@@ -1,6 +1,4 @@
 using System.Linq.Expressions;
-using System.Reflection;
-using Microsoft.EntityFrameworkCore.Query;
 using ef.postgress.extensions.Syntax;
 
 namespace ef.postgress.extensions;
@@ -37,10 +35,10 @@ public static partial class Extensions
 
     private static IQueryable<T> Lock<T>(IQueryable<T> query, RowLockMode mode, RowLockWait wait)
     {
-        RequireEf(query);
+        var provider = RequireEf(query);
         if (!Enum.IsDefined(wait))
             throw new ArgumentOutOfRangeException(nameof(wait));
-        return query.Provider.CreateQuery<T>(new RowLockExpression<T>(query.Expression, mode, wait));
+        return provider.CreateQuery<T>(new RowLockExpression<T>(provider, query.Expression, mode, wait));
     }
 }
 
@@ -56,21 +54,6 @@ internal static class RowLockMarker
 {
     internal const string ModeAnnotation = "PostgresExtensions:RowLockMode";
     internal const string WaitAnnotation = "PostgresExtensions:RowLockWait";
-
-    internal static readonly MethodInfo Method =
-        ((Func<IQueryable<int>, int, int, IQueryable<int>>)Apply<int>).Method.GetGenericMethodDefinition();
-
-    private static IQueryable<T> Apply<T>(IQueryable<T> query, [NotParameterized] int mode, [NotParameterized] int wait)
-        => throw Untranslated();
-
-    internal static MethodCallExpression Call<T>(Expression source, RowLockMode mode, RowLockWait wait)
-        => Expression.Call(((Func<IQueryable<T>, int, int, IQueryable<T>>)Apply<T>).Method,
-            source, Expression.Constant((int)mode), Expression.Constant((int)wait));
-
-    // Only the identity-projection shorthand is first encountered with erased types.
-    internal static MethodCallExpression Call(Expression source, Type element, RowLockMode mode, RowLockWait wait)
-        => Expression.Call(Method.MakeGenericMethod(element), source,
-            Expression.Constant((int)mode), Expression.Constant((int)wait));
 
     internal static bool TryGetRowMode(MethodCallExpression call, out RowLockMode mode)
     {

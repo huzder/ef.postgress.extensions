@@ -7,111 +7,85 @@ namespace ef.postgress.extensions;
 
 public static partial class Extensions
 {
-    /// <summary>Marks this query as a nonrecursive CTE in the final SQL statement.</summary>
     public static IQueryable<T> AsCte<T>(this IQueryable<T> query)
     {
-        RequireEf(query);
-        if (query.Expression is CteExpression<T>
-            || query.Expression is MethodCallExpression call && IsCteMarker(call))
-            return query;
-        return query.Provider.CreateQuery<T>(new CteExpression<T>(query.Expression));
+        var provider = RequireEf(query);
+        return query.Expression is CteExpression<T> ? query
+            : provider.CreateQuery<T>(new CteExpression<T>(provider, query.Expression));
     }
 
-    internal static bool IsCteMarker(MethodCallExpression call)
-        => (call.Method.DeclaringType == typeof(Extensions)
-            && call.Method.Name == nameof(AsCte) && call.Arguments.Count == 1)
-            || CteMarker.IsMarker(call);
-
-    /// <summary>Updates matching rows and returns both row images (PostgreSQL 18+).</summary>
     public static IQueryable<ReturningUpdate<T>> AsReturningUpdate<T>(
-        this IQueryable<T> query,
-        Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters)
-        => DmlQuery<T, ReturningUpdate<T>>(query, setters, DmlMarkers.Update<T>, BothImagesLowering<T, T>.Direct);
+        this IQueryable<T> query, Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters)
+        => Update<T, T, ReturningUpdate<T>>(query, null, setters, BothImagesLowering<T, T>.Direct, true);
 
-    /// <summary>Updates matching rows and returns the updated image.</summary>
     public static IQueryable<T> AsReturningUpdateNew<T>(
-        this IQueryable<T> query,
-        Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters)
-        => DmlQuery<T, T>(query, setters, DmlMarkers.UpdateNew<T>, SingleImageLowering<T, T>.Update);
+        this IQueryable<T> query, Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters)
+        => Update<T, T, T>(query, null, setters, SingleImageLowering<T, T>.Update, false);
 
-    /// <summary>Deletes matching rows and returns the deleted image.</summary>
     public static IQueryable<T> AsReturningDelete<T>(this IQueryable<T> query)
     {
-        RequireEf(query);
-        var method = ((Func<IQueryable<T>, string, DmlLowering, IQueryable<T>>)DmlMarkers.Delete<T>).Method;
-        return query.Provider.CreateQuery<T>(new DeleteReturningExpression<T, T>(
-            query.Expression, null, SingleImageLowering<T, T>.Delete, method));
+        var provider = RequireEf(query);
+        return provider.CreateQuery<T>(new DeleteReturningExpression<T, T>(
+            provider, query.Expression, [], SingleImageLowering<T, T>.Delete, Guid.NewGuid()));
     }
 
-    /// <summary>Updates a selected entity using values from the complete joined row.</summary>
     public static IQueryable<ReturningUpdate<TEntity>> AsReturningUpdate<TSource, TEntity>(
         this IQueryable<TSource> query, Expression<Func<TSource, TEntity>> target,
         Expression<Func<UpdateSetters<TSource, TEntity>, UpdateSetters<TSource, TEntity>>> setters)
-        => JoinedDmlQuery<TSource, TEntity, ReturningUpdate<TEntity>>(query, target, setters,
-            DmlMarkers.UpdateJoined<TSource, TEntity>, BothImagesLowering<TSource, TEntity>.Joined);
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Update<TSource, TEntity, ReturningUpdate<TEntity>>(query, target, setters,
+            BothImagesLowering<TSource, TEntity>.Joined, true);
+    }
 
     public static IQueryable<TEntity> AsReturningUpdateNew<TSource, TEntity>(
         this IQueryable<TSource> query, Expression<Func<TSource, TEntity>> target,
         Expression<Func<UpdateSetters<TSource, TEntity>, UpdateSetters<TSource, TEntity>>> setters)
-        => JoinedDmlQuery<TSource, TEntity, TEntity>(query, target, setters,
-            DmlMarkers.UpdateNewJoined<TSource, TEntity>, SingleImageLowering<TSource, TEntity>.UpdateJoined);
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        return Update<TSource, TEntity, TEntity>(query, target, setters,
+            SingleImageLowering<TSource, TEntity>.UpdateJoined, false);
+    }
 
     public static IQueryable<TEntity> AsReturningDelete<TSource, TEntity>(
         this IQueryable<TSource> query, Expression<Func<TSource, TEntity>> target)
     {
-        RequireEf(query);
+        var provider = RequireEf(query);
         ArgumentNullException.ThrowIfNull(target);
-        var method = ((Func<IQueryable<TSource>, Expression<Func<TSource, TEntity>>, string,
-            DmlLowering, IQueryable<TEntity>>)DmlMarkers.DeleteJoined<TSource, TEntity>).Method;
-        return query.Provider.CreateQuery<TEntity>(new DeleteReturningExpression<TSource, TEntity>(
-            query.Expression, target, SingleImageLowering<TSource, TEntity>.DeleteJoined, method));
+        return provider.CreateQuery<TEntity>(new DeleteReturningExpression<TSource, TEntity>(
+            provider, query.Expression, [Expression.Quote(target)],
+            SingleImageLowering<TSource, TEntity>.DeleteJoined, Guid.NewGuid()));
     }
 
-    private static IQueryable<TResult> JoinedDmlQuery<TSource, TEntity, TResult>(
-        IQueryable<TSource> query, Expression<Func<TSource, TEntity>> target,
-        Expression<Func<UpdateSetters<TSource, TEntity>, UpdateSetters<TSource, TEntity>>> setters,
-        Func<IQueryable<TSource>, Expression<Func<TSource, TEntity>>,
-            Expression<Func<UpdateSetters<TSource, TEntity>, UpdateSetters<TSource, TEntity>>>,
-            string, DmlLowering, IQueryable<TResult>> marker, DmlLowering builder)
-    {
-        RequireEf(query);
-        ArgumentNullException.ThrowIfNull(target);
-        ArgumentNullException.ThrowIfNull(setters);
-        return query.Provider.CreateQuery<TResult>(new Syntax.UpdateReturningExpression<TSource, TEntity, TResult>(
-            query.Expression, target, setters, builder, marker.Method));
-    }
-
-    /// <summary>Inserts projected values into a mapped target and returns inserted rows.</summary>
     public static IQueryable<TEntity> AsReturningInsert<TSource, TEntity>(
-        this IQueryable<TSource> query,
-        IQueryable<TEntity> target,
+        this IQueryable<TSource> query, IQueryable<TEntity> target,
         Expression<Func<TSource, TEntity>> values)
     {
-        RequireEf(query);
+        var provider = RequireEf(query);
         RequireEf(target);
         ArgumentNullException.ThrowIfNull(values);
-        if (!ReferenceEquals(query.Provider, target.Provider))
+        if (!ReferenceEquals(provider, target.Provider))
             throw new ArgumentException("INSERT source and target must belong to the same EF context.");
-        return query.Provider.CreateQuery<TEntity>(new InsertReturningExpression<TSource, TEntity>(
-            query.Expression, target.Expression, values));
+        return provider.CreateQuery<TEntity>(new InsertReturningExpression<TSource, TEntity>(
+            provider, query.Expression, [target.Expression, Expression.Quote(values)], Guid.NewGuid()));
     }
 
-    private static IQueryable<TResult> DmlQuery<T, TResult>(IQueryable<T> query,
-        Expression<Func<UpdateSetters<T>, UpdateSetters<T>>> setters,
-        Func<IQueryable<T>, Expression<Func<UpdateSetters<T>, UpdateSetters<T>>>, string, DmlLowering, IQueryable<TResult>> marker,
-        DmlLowering builder)
+    private static IQueryable<TResult> Update<TSource, TEntity, TResult>(
+        IQueryable<TSource> query, Expression<Func<TSource, TEntity>>? target,
+        LambdaExpression setters, DmlLowering builder, bool both)
     {
-        RequireEf(query);
+        var provider = RequireEf(query);
         ArgumentNullException.ThrowIfNull(setters);
-        return query.Provider.CreateQuery<TResult>(new Syntax.UpdateReturningExpression<T, T, TResult>(
-            query.Expression, null, setters, builder, marker.Method));
+        IReadOnlyList<Expression> operands = target is null
+            ? [Expression.Quote(setters)] : [Expression.Quote(target), Expression.Quote(setters)];
+        return provider.CreateQuery<TResult>(new Syntax.UpdateReturningExpression<TSource, TEntity, TResult>(
+            provider, query.Expression, operands, builder, Guid.NewGuid(), both));
     }
 
-    private static void RequireEf(IQueryable query)
+    private static IAsyncQueryProvider RequireEf(IQueryable query)
     {
         ArgumentNullException.ThrowIfNull(query);
-        if (query.Provider is not IAsyncQueryProvider)
-            throw new NotSupportedException("PostgreSQL query extensions require an EF Core query provider.");
+        return query.Provider as IAsyncQueryProvider
+            ?? throw new NotSupportedException("PostgreSQL query extensions require an EF Core query provider.");
     }
-
 }
