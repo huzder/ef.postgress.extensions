@@ -155,12 +155,22 @@ are also supported. Other row-marker projections are rejected.
 Place predicates, ordering and batch limits before the modifier. Row locks
 last until transaction end; without an explicit transaction they are released
 at statement completion. PostgreSQL may push outer predicates into a derived
-SELECT, so use AsCte for a reusable named batch. Plain joins lock all participating
-physical tables; to lock only one input, mark that input before joining.
-An explicit OF alias list is not yet supported. Applying a lock to a CTE,
-outer join, grouped or distinct SELECT, set operation or derived input is
-rejected; lock the relevant base-table source first. PostgreSQL's other
-locking restrictions (e.g. aggregate projections) still apply.
+SELECT, so use AsCte for a reusable named batch. Plain inner joins lock every
+participating table. To lock particular inputs of a join, select their entities:
+
+```csharp
+var jobs = from job in db.Jobs
+           join queue in db.Queues on job.QueueId equals queue.Id
+           select new { job, queue };
+var batch = await jobs.OrderBy(x => x.job.Id).Take(10)
+    .AsForUpdateOf(x => x.job, RowLockWait.SkipLocked).ToListAsync();
+```
+
+All four strengths have an `Of` variant. Use `x => new { x.job, x.queue }` to
+lock multiple inputs. Selectors distinguish aliases in self-joins. PostgreSQL
+allows locking the preserved side of an outer join. Targets must be physical
+tables in the current SELECT. For grouping, DISTINCT, set operations and CTEs,
+apply the lock to the base query before composing.
 
 ## Build
 

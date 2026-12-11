@@ -149,30 +149,31 @@ internal sealed class CteTranslatingVisitor : NpgsqlQueryableMethodTranslatingEx
         {
             [RowLockMarker.ModeAnnotation] = new Annotation(RowLockMarker.ModeAnnotation, (int)syntax.Mode),
             [RowLockMarker.WaitAnnotation] = new Annotation(RowLockMarker.WaitAnnotation, (int)syntax.Wait)
-        }, rowLock: true);
+        }, rowLock: true, lockTarget: syntax.Target);
 
     // The relational primitive: preserve the EF shaper and create a local
     // SELECT boundary. Operation-specific visitors only supply the semantics.
     private ShapedQueryExpression TranslateBoundary(Expression source,
-        IReadOnlyDictionary<string, IAnnotation> metadata, bool rowLock = false)
+        IReadOnlyDictionary<string, IAnnotation> metadata, bool rowLock = false, LambdaExpression? lockTarget = null)
     {
         if (Visit(source) is not ShapedQueryExpression shaped
             || shaped.QueryExpression is not SelectExpression select)
             throw new NotSupportedException("PostgreSQL syntax requires a translatable relational SELECT.");
 
-        if (rowLock && (select.IsDistinct || select.GroupBy.Count != 0 || select.Having is not null
-            || select.Tables.Count == 0 || select.Tables[0] is not TableExpression
-            || select.Tables.Skip(1).Any(t => t is not (InnerJoinExpression { Table: TableExpression }
-                or CrossJoinExpression { Table: TableExpression }) || t is JoinExpressionBase { IsPrunable: true })))
-            throw new NotSupportedException("Row locking requires physical tables and optionally inner/cross joins; lock before AsCte, outer joins, grouping or set operations.");
-
+        var targets = rowLock ? RowLockTargets.Resolve(select, shaped.ShaperExpression, lockTarget) : null;
         var lockOrderings = rowLock ? select.Orderings.ToArray() : null;
         select.PushdownIntoSubquery();
         var inner = (SelectExpression)select.Tables.Single();
         var annotations = inner.GetAnnotations().ToDictionary(a => a.Name, StringComparer.Ordinal);
         foreach (var (key, value) in metadata)
             annotations[key] = value;
-        var marked = new SelectExpression(inner.Alias, inner.Tables.ToList(), inner.Predicate,
+        var tables = inner.Tables.ToList();
+        if (targets is not null)
+        {
+            annotations[RowLockMarker.TargetCountAnnotation] = new Annotation(RowLockMarker.TargetCountAnnotation, targets.Count);
+            tables = tables.Select(t => RowLockTargets.Mark(t, targets)).ToList();
+        }
+        var marked = new SelectExpression(inner.Alias, tables, inner.Predicate,
             inner.GroupBy.ToList(), inner.Having, inner.Projection.ToList(), inner.IsDistinct,
             lockOrderings?.ToList() ?? inner.Orderings.ToList(), inner.Offset, inner.Limit, inner.Tags.ToHashSet(),
             annotations, compilation.SqlAliasManager, isMutable: false);

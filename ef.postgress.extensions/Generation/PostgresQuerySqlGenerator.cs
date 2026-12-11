@@ -111,6 +111,15 @@ public sealed class PostgresQuerySqlGenerator(
             RowLockMode.KeyShare => "FOR KEY SHARE",
             _ => throw new InvalidOperationException("Unknown row lock mode.")
         });
+        if (select.FindAnnotation(RowLockMarker.TargetCountAnnotation)?.Value is int expected)
+        {
+            var aliases = select.Tables.Select(t => t is JoinExpressionBase join ? join.Table : t)
+                .Where(t => t.FindAnnotation(RowLockMarker.TargetAnnotation) is not null)
+                .Select(t => Dependencies.SqlGenerationHelper.DelimitIdentifier(t.Alias!)).ToArray();
+            if (aliases.Length != expected)
+                throw new InvalidOperationException("The row-lock target was lost during SQL translation.");
+            Sql.Append(" OF ").Append(string.Join(", ", aliases));
+        }
         Sql.Append((RowLockWait)(int)select.FindAnnotation(RowLockMarker.WaitAnnotation)!.Value! switch
         {
             RowLockWait.Wait => "",
