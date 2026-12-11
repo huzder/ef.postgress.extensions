@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import zipfile
 
 TAG = re.compile(r"v0\.0\.0-preview\.(\d+)")
 
@@ -50,6 +51,25 @@ def validate_candidate(directory, tree):
     return data
 
 
+def verify_repack(directory, tested):
+    # The final docs-aware pack must contain precisely the same tested
+    # compiled assemblies, symbols and all other non-metadata payload.
+    for package in sorted(directory.glob("*.nupkg")) + sorted(directory.glob("*.snupkg")):
+        def payload(path):
+            with zipfile.ZipFile(path) as archive:
+                return {
+                    name: hashlib.sha256(archive.read(name)).hexdigest()
+                    for name in archive.namelist()
+                    if not name.endswith("/")
+                    and name != "[Content_Types].xml"
+                    and not name.startswith(("_rels/", "package/services/metadata/", "docs/"))
+                    and not name.endswith(".nuspec")
+                    and name != "README.md"
+                }
+        if payload(package) != payload(tested / package.name):
+            raise ValueError(f"Repack changed tested payload: {package.name}")
+
+
 def manifest(directory):
     preview = int(os.environ["PACKAGE_PREVIEW"])
     data = {
@@ -88,9 +108,17 @@ def promote(directory):
                 return
     if data["baseline"] != latest or data["tag"] != f"v0.0.0-preview.{previous + 1}":
         raise ValueError("Stale candidate version: rerun the main workflow to prepare against the latest release.")
+    # Main runs are serialized, but their scheduling order is not guaranteed.
+    # Do not drop a changed commit merely because a docs-only commit followed.
+    # Never publish a rollback over a newer already released main revision.
+    if latest != "none":
+        previous_commit = run("git", "rev-list", "-n", "1", latest)
+        if subprocess.run(["git", "merge-base", "--is-ancestor", previous_commit, sha]).returncode != 0:
+            raise ValueError("Latest release is not an ancestor of this main revision.")
     if run("git", "ls-remote", "origin", "refs/heads/main").split()[0] != sha:
-        print("Superseded main commit; skipping release.")
-        return
+        # The current run must still represent a merged ancestor of main.
+        subprocess.run(["git", "fetch", "--no-tags", "origin", "main"], check=True)
+        subprocess.run(["git", "merge-base", "--is-ancestor", sha, "FETCH_HEAD"], check=True)
     tag = data["tag"]
     assets = [str(directory / name) for name in sorted(data["files"]) if name != "README.md"]
     # Upload the exact candidate assets; no dotnet build or pack on promotion.
@@ -103,5 +131,7 @@ def promote(directory):
 if __name__ == "__main__":
     if sys.argv[1] == "manifest":
         manifest(Path(sys.argv[2]))
+    elif sys.argv[1] == "verify-repack":
+        verify_repack(Path(sys.argv[2]), Path(sys.argv[3]))
     else:
         promote(Path(sys.argv[1]))

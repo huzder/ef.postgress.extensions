@@ -15,6 +15,7 @@ for ef in 9 10 11; do
         -p:CteExamplesHtml="$PWD/candidate/cte-examples.html" \
         -p:PackageReadmeSource="$PWD/candidate/README.md" -o candidate
 done
+python3 scripts/promote_candidate.py verify-repack candidate tested-packages
 # Fingerprint builds are deliberately separate, version-neutral probes.
 python3 scripts/package_fingerprint.py candidate/fingerprint.json
 python3 scripts/promote_candidate.py manifest candidate

@@ -74,6 +74,23 @@ def try_pr_candidate(event, tree, baseline):
     return False
 
 
+def verified_main_base():
+    # Compare to a successful main build, not merely the previous push:
+    # GitHub concurrency can discard pending runs, and an earlier build
+    # may have failed. A documentation-only follow-up must not hide that.
+    repo = os.environ["GITHUB_REPOSITORY"]
+    sha = os.environ["GITHUB_SHA"]
+    runs = json.loads(run("gh", "api",
+        f"repos/{repo}/actions/workflows/build.yml/runs?branch=main&event=push&status=success&per_page=100"))
+    for item in runs["workflow_runs"]:
+        base = item["head_sha"]
+        if base == sha or not re.fullmatch(r"[0-9a-f]{40}", base):
+            continue
+        if subprocess.run(["git", "merge-base", "--is-ancestor", base, sha]).returncode == 0:
+            return base
+    return None
+
+
 def main():
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     kind = os.environ["GITHUB_EVENT_NAME"]
@@ -84,7 +101,7 @@ def main():
     if kind == "push" and try_pr_candidate(event, tree, baseline):
         emit(test="false", promote="true", preview=preview, baseline=baseline)
         return
-    base = event["pull_request"]["base"]["sha"] if kind == "pull_request" else event.get("before")
+    base = event["pull_request"]["base"]["sha"] if kind == "pull_request" else verified_main_base()
     needs_test = changed(base, sha)
     emit(test=str(needs_test).lower(), promote="false", preview=preview, baseline=baseline)
     print(f"Test required: {needs_test}; release baseline: {baseline}; candidate preview: {preview}")
