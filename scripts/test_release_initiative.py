@@ -5,6 +5,7 @@ from unittest.mock import patch
 from release_initiative import (
     MAX_TITLE_LENGTH,
     get_parent_issue,
+    is_empty_draft_release,
     parse_marker,
     release_candidates,
     release_title,
@@ -14,6 +15,28 @@ from release_initiative import (
 
 
 class ReleaseInitiativeTests(unittest.TestCase):
+    def test_only_new_empty_draft_releases_are_eligible(self):
+        self.assertTrue(is_empty_draft_release({
+            "action": "created",
+            "release": {"draft": True, "body": ""},
+        }))
+        self.assertTrue(is_empty_draft_release({
+            "action": "created",
+            "release": {"draft": True, "body": " \n "},
+        }))
+        self.assertFalse(is_empty_draft_release({
+            "action": "published",
+            "release": {"draft": False, "body": ""},
+        }))
+        self.assertFalse(is_empty_draft_release({
+            "action": "created",
+            "release": {"draft": False, "body": ""},
+        }))
+        self.assertFalse(is_empty_draft_release({
+            "action": "created",
+            "release": {"draft": True, "body": "Release notes"},
+        }))
+
     def test_selects_only_open_root_issues_with_next_release_label(self):
         issues = [
             {

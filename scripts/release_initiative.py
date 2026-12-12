@@ -145,6 +145,15 @@ def render_body(release_id, issues):
     )
 
 
+def is_empty_draft_release(event):
+    release = event.get("release", {})
+    return (
+        event.get("action") == "created"
+        and release.get("draft") is True
+        and not (release.get("body") or "").strip()
+    )
+
+
 def release_issues(repository):
     return gh_api_pages(
         f"repos/{repository}/issues?state=open&labels=next-release&per_page=100"
@@ -222,6 +231,10 @@ def main():
         raise ValueError("Invalid GITHUB_REPOSITORY value")
 
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+    if not is_empty_draft_release(event):
+        print("Skipping release: expected a newly created empty draft.")
+        return
+
     release = event.get("release", {})
     release_id = release.get("id")
     if not isinstance(release_id, int) or release_id <= 0:

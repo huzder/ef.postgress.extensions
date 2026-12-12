@@ -427,17 +427,21 @@ Manual NuGet retries still use the build workflow's release_tag input.
 
 ### Release issue planning
 
-Publishing a GitHub Release runs `release-initiative.yml`. It creates one
-parent issue per release and links every currently open, root issue labeled
-`next-release` as a native GitHub sub-issue. The parent title is a deterministic
-list of the selected issue titles (truncated only when GitHub's title limit
-requires it), and its body records the selected issue numbers so rerunning a
-failed workflow resumes the same snapshot instead of creating duplicates.
+Creating a new empty GitHub Release draft runs `release-initiative.yml`. It
+creates one parent issue per draft and links every currently open, root issue
+labeled `next-release` as a native GitHub sub-issue. Drafts with release notes,
+published releases, and edited releases do not trigger issue creation. The
+parent title is a deterministic list of the selected issue titles (truncated
+only when GitHub's title limit requires it), and its body records the selected
+issue numbers so rerunning a failed workflow resumes the same snapshot instead
+of creating duplicates.
 
 This workflow only organizes issues; it does not generate code, create child
 pull requests, stack or squash commits, or merge anything. Those actions need
 an authorized coding-agent/PR integration and protected-branch configuration
-that are not present in this repository. In particular, the current `main`
+that are not present in this repository. Copilot Automations are currently
+disabled for this repository and cannot be managed by this workflow token.
+In particular, the current `main`
 ruleset allows rebase merges only and has no required status checks configured;
 the existing build workflow runs PR checks only for PRs targeting `main`.
 Therefore the requested one-test-only child PR gate, one-commit stacking, and

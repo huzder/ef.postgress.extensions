@@ -2,7 +2,7 @@ name: Release issue planning
 
 on:
   release:
-    types: [published]
+    types: [created]
 
 permissions:
   contents: read
@@ -13,6 +13,7 @@ concurrency:
 
 jobs:
   create-parent-issue:
+    if: github.event.action == 'created' && github.event.release.draft == true
     runs-on: ubuntu-latest
     permissions:
       contents: read
